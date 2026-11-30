@@ -246,10 +246,22 @@ def probe_paid(session, cand: dict, max_probe: Decimal | None = None) -> dict:
     # The seller's own advertised call shape when it published one, a
     # per-need guess otherwise.
     spec = probe.call_spec(cand)
+    spent_before = session.spent_usd()
     t0 = time.monotonic()
     try:
-        r = session.call(url, spec["params"])
+        r = session.call(url, spec["params"], method=spec["method"] or None)
+        if session.spent_usd() == spent_before and spec["method"] != "GET":
+            # A 200 with no payment. The seller may charge on GET only (T0
+            # saw its 402 on GET), so ask once more that way.
+            t0 = time.monotonic()
+            r = session.call(url, spec["params"], method="GET")
         latency_ms = int((time.monotonic() - t0) * 1000)
+        if session.spent_usd() == spent_before:
+            # Still nothing spent: the response is free content, not a paid
+            # delivery. Never scored.
+            return _probe_row(cand, "paid", skipped=True, outcome="unpaid_200",
+                              error="skipped: 200 without payment, nothing spent",
+                              latency_ms=latency_ms, param_source=spec["source"])
         settle_ok = http_ok = True
         data = getattr(r, "data", r)
         tx_hash = getattr(r, "tx", None)

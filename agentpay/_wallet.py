@@ -1838,7 +1838,8 @@ class Session:
 
     # ── External x402 call ────────────────────────────────────────────────────
 
-    def _call_x402_url(self, url: str, params: dict, chain: str | None = None) -> dict:
+    def _call_x402_url(self, url: str, params: dict, chain: str | None = None,
+                       method: str | None = None) -> dict:
         """
         Call any external x402-compatible URL directly.
 
@@ -1862,19 +1863,29 @@ class Session:
             # Default POST (AgentPay's own tools); GET-only servers (e.g. CMC's
             # DEX endpoints) answer 405 → re-probe with GET.
             logger.info(f"→ x402 external call: {url}")
-            probe_method = "POST"
+            # method="GET" skips the POST probe: some sellers answer POST with
+            # a free 200 (their manifest) and only charge on GET.
+            probe_method = "GET" if (method or "").upper() == "GET" else "POST"
             try:
-                resp = client.post(url, json=params)
-                if resp.status_code == 405:
-                    # GET-only server: params belong in the query string, not a
-                    # discarded body.
-                    probe_method = "GET"
+                if probe_method == "GET":
                     resp = client.get(_with_query(url, params))
+                else:
+                    resp = client.post(url, json=params)
+                    if resp.status_code == 405:
+                        # GET-only server: params belong in the query string,
+                        # not a discarded body.
+                        probe_method = "GET"
+                        resp = client.get(_with_query(url, params))
             except Exception as e:
                 raise PrePaymentError(f"External x402 call failed: {e}")
 
             if resp.status_code == 200:
-                return resp.json()
+                # No 402, so nothing was signed or spent. Say so on the result.
+                result = resp.json()
+                if isinstance(result, dict) and "payment" not in result:
+                    result["payment"] = {"amount_usdc": "0", "tx_hash": None,
+                                         "network": None, "paid": False}
+                return result
 
             if resp.status_code != 402:
                 raise PrePaymentError(
@@ -2196,7 +2207,8 @@ class Session:
             logger.info(f"  ✓ External x402 call complete on {pay_network} | spent {_fmt(cost)}")
             return result
 
-    def call(self, tool_name: str, params: dict = None, *, chain: str | None = None) -> dict:
+    def call(self, tool_name: str, params: dict = None, *, chain: str | None = None,
+             method: str | None = None) -> dict:
         """
         Call a paid tool within budget.
 
@@ -2217,6 +2229,9 @@ class Session:
         An external URL has no registry quote, so a URL call is bounded
         only by the remaining session budget (its 402 is the quote). To bound
         spend on a specific URL, use max_per_tool={"https://…": cap}.
+        `method="GET"` calls a URL with GET from the start (default: POST
+        first, GET on a 405). An unpaid 200 comes back with
+        ``payment["paid"] = False``.
 
         - Pre-checks the price against remaining budget.
         - Raises ToolNotFound for an unknown registry tool name (never
@@ -2242,7 +2257,8 @@ class Session:
 
         # ── External x402 URL: route directly, skip AgentPay registry ─────────
         if isinstance(tool_name, str) and tool_name.startswith(("http://", "https://")):
-            return _wrap_result(self._call_x402_url(tool_name, params, chain=chain))
+            return _wrap_result(self._call_x402_url(tool_name, params, chain=chain,
+                                                    method=method))
 
         # ── Resolve paid-tool chain preference (Base default, Stellar fallback)
         # An explicit chain (per-call chain= or Session prefer_chain=) is a hard

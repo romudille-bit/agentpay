@@ -856,15 +856,55 @@ class TestProbePaidClassification:
     claim about the seller."""
 
     class _Session:
-        def __init__(self, exc=None, result=None):
+        # paid=False models a seller that answers 200 without asking for money.
+        def __init__(self, exc=None, result=None, paid=True, paid_on=None):
             self._exc, self._result = exc, result
+            self._paid, self._paid_on = paid, paid_on
+            self._spent = 0
+            self.methods = []
         def would_exceed(self, price):
             return False
-        def call(self, url, params):
+        def spent_usd(self):
+            return self._spent
+        def call(self, url, params, method=None):
             self.called_url, self.called_params = url, params
+            self.methods.append(method)
             if self._exc:
                 raise self._exc
+            if self._paid_on is not None:
+                paid = method == self._paid_on
+                if paid:
+                    self._spent += 1
+                return self._result if paid else {"name": "manifest"}
+            if self._paid:
+                self._spent += 1
             return self._result
+
+    def test_unpaid_200_is_never_scored(self):
+        # 200 on POST and on GET, no payment either time.
+        from agents.prober import run as prober_run
+        s = self._Session(result={"name": "manifest"}, paid=False)
+        row = prober_run.probe_paid(s, self._cand())
+        assert row["skipped"] is True and row["outcome"] == "unpaid_200"
+        assert not row.get("settle_ok")
+        assert s.methods == [None, "GET"]
+        scored = probe.score([row, dict(row)])
+        assert all(not r["flags"] and not r.get("paid_probes") for r in scored)
+
+    def test_free_post_paid_get_seller_is_probed_on_get(self):
+        # POST returns a free manifest; GET is the paid resource.
+        from agents.prober import run as prober_run
+        s = self._Session(result={"ip": "8.8.8.8", "country": "US"}, paid_on="GET")
+        row = prober_run.probe_paid(s, self._cand())
+        assert s.methods == [None, "GET"]
+        assert row["outcome"] == "settled" and row["settle_ok"] is True
+        assert row["response_nonempty"] is True
+
+    def test_advertised_get_is_called_with_get_first(self):
+        from agents.prober import run as prober_run
+        s = self._Session(result={"x": 1})
+        prober_run.probe_paid(s, self._cand(input_spec={"method": "GET"}))
+        assert s.methods == ["GET"]
 
     @staticmethod
     def _cand(**kw):
