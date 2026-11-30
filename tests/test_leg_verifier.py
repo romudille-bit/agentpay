@@ -222,6 +222,8 @@ def test_totals_split_gateway_chain_attested_unsettled():
 
 # ── Stacks legs ────────────────────────────────────────────────────
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -327,3 +329,118 @@ def test_ledger_stacks_network_and_explorer():
         f"https://explorer.hiro.so/txid/0x{TXID}?chain=mainnet"
     assert ledger._explorer_url("stacks-testnet", "0x" + TXID) == \
         f"https://explorer.hiro.so/txid/0x{TXID}?chain=testnet"
+
+
+# ── block search, chunked logs, RPC fallback ────────────────────────────────
+
+class _Chain:
+    """2 s blocks up to SWITCH, 0.2 s after: the change that broke a fixed
+    block-time estimate."""
+    SWITCH, LATEST, T0 = 1_000_000, 3_000_000, 1_700_000_000
+
+    def __init__(self):
+        self.calls = 0
+
+    def ts(self, n: int) -> int:
+        slow = min(n, self.SWITCH)
+        return self.T0 + slow * 2 + (n - slow) // 5
+
+    async def ts_of(self, n: int) -> int:
+        self.calls += 1
+        return self.ts(n)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", [2_999_990, 2_400_000, 1_000_003, 999_000, 12, 0])
+async def test_block_at_finds_first_block_at_or_after_ts(target):
+    chain = _Chain()
+    ts = chain.ts(target)
+    got = await lv.block_at(ts, chain.LATEST, chain.ts_of)
+    assert chain.ts(got) >= ts and (got == 0 or chain.ts(got - 1) < ts)
+    assert chain.calls < 120
+
+
+@pytest.mark.asyncio
+async def test_block_at_future_ts_is_latest():
+    chain = _Chain()
+    assert await lv.block_at(chain.ts(chain.LATEST) + 60, chain.LATEST, chain.ts_of) \
+        == chain.LATEST
+
+
+EVM_PAYER = "0x" + "c5" * 20
+
+
+def _rpc_handler(chain, logs_by_block, seen):
+    def handler(request):
+        body = json.loads(request.content)
+        m, p = body["method"], body["params"]
+        if m == "eth_blockNumber":
+            res = hex(chain.LATEST)
+        elif m == "eth_getBlockByNumber":
+            res = {"timestamp": hex(chain.ts(int(p[0], 16)))}
+        else:
+            lo, hi = int(p[0]["fromBlock"], 16), int(p[0]["toBlock"], 16)
+            seen.append((lo, hi))
+            res = [l for b, l in logs_by_block.items() if lo <= b <= hi]
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": res})
+    return handler
+
+
+def _log(block, value, tx):
+    return {"blockNumber": hex(block), "data": hex(value), "transactionHash": tx,
+            "topics": [lv.TRANSFER_TOPIC, "0x" + "0" * 24 + EVM_PAYER[2:],
+                       "0x" + "0" * 24 + "ab" * 20]}
+
+
+@pytest.mark.asyncio
+async def test_wallet_transfers_reads_the_window_in_chunks(monkeypatch):
+    chain = _Chain()
+    monkeypatch.setattr(settings, "BASE_RPC_URL", "https://rpc.one")
+    monkeypatch.setattr(settings, "BASE_RPC_FALLBACK_URLS", "")
+    lv._preferred_url.clear()
+    inside, outside = 2_500_000, 2_700_000
+    logs = {inside: _log(inside, 5000, "0xaa"), outside: _log(outside, 7000, "0xbb")}
+    start = datetime.fromtimestamp(chain.ts(inside) - 600, tz=timezone.utc)
+    end = start + timedelta(hours=3)          # ~54,000 blocks at 0.2 s
+    seen: list = []
+    with respx.mock:
+        respx.post("https://rpc.one").mock(side_effect=_rpc_handler(chain, logs, seen))
+        out = await lv.wallet_transfers(EVM_PAYER, start, end)
+    assert [t["hash"] for t in out] == ["0xaa"] and out[0]["value"] == "5000"
+    assert len(seen) > 1 and all(hi - lo < lv.LOGS_CHUNK_BLOCKS for lo, hi in seen)
+    assert seen[0][0] <= inside <= seen[-1][1] < outside
+
+
+@pytest.mark.asyncio
+async def test_rpc_falls_back_when_the_first_url_refuses_logs(monkeypatch):
+    chain = _Chain()
+    monkeypatch.setattr(settings, "BASE_RPC_URL", "https://rpc.one")
+    monkeypatch.setattr(settings, "BASE_RPC_FALLBACK_URLS", "https://rpc.two")
+    monkeypatch.setattr(lv, "RPC_BACKOFF_SECONDS", 0)
+    lv._preferred_url.clear()
+    handler = _rpc_handler(chain, {}, [])
+
+    def one(request):
+        if json.loads(request.content)["method"] == "eth_getLogs":
+            return httpx.Response(429)
+        return handler(request)
+
+    with respx.mock:
+        first = respx.post("https://rpc.one").mock(side_effect=one)
+        second = respx.post("https://rpc.two").mock(side_effect=handler)
+        async with httpx.AsyncClient() as client:
+            assert await lv._rpc(client, "eth_getLogs", [{"fromBlock": "0x1", "toBlock": "0x2"}]) == []
+            n = first.call_count
+            await lv._rpc(client, "eth_getLogs", [{"fromBlock": "0x1", "toBlock": "0x2"}])
+    assert n == lv.RPC_RETRIES and second.call_count == 2
+    assert first.call_count == n        # the URL that answered is tried first next time
+
+
+def test_unchecked_counts_only_paid_runs_without_a_marker():
+    now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    paid = {"receipt": {"breakdown": [{"tool": "u", "cost": "0.01"}]}}
+    metas = [{**paid, "run_at": "2026-11-20T00:00:00+00:00"},
+             {**paid, "run_at": "2026-11-29T00:00:00+00:00"},
+             {"run_at": "2026-11-01T00:00:00+00:00", "receipt": {"breakdown": []}}]
+    assert lv.unchecked(metas, [lv.run_key("2026-11-29T00:00:00+00:00")], now) == (1, 10.0)
+    assert lv.unchecked(metas, [lv.run_key(m["run_at"]) for m in metas], now) == (0, None)

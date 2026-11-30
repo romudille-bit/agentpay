@@ -177,7 +177,13 @@ async def health():
         # Railway injects the built commit; local runs report "dev".
         "commit": os.environ.get("RAILWAY_GIT_COMMIT_SHA", "dev")[:12],
         "bazaar_catalog": _catalog_status(),
+        "ledger_verifier": _verifier_status(),
     }
+
+
+def _verifier_status() -> dict:
+    from gateway.services import leg_verifier
+    return leg_verifier.status()
 
 
 def _catalog_status() -> dict:
