@@ -2,7 +2,7 @@
 routes/mcp_proxy.py — https://agentpay.tools/mcp → the remote MCP service.
 
 The Streamable-HTTP MCP server is the Node package running as its own Railway
-service (npm/railway.toml). This route keeps the public URL on the gateway's
+service (npm/railpack.json). This route keeps the public URL on the gateway's
 domain: the body and the MCP headers go through untouched, the reply streams
 back (SSE or JSON), and nothing here parses JSON-RPC. Unset MCP_UPSTREAM_URL
 means "not deployed" and answers 503 with the local alternative.

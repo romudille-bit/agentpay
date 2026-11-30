@@ -191,3 +191,6 @@ tools/settle_evidence.py
 
 # Demo recordings — Drive only
 arc/*.mp4
+
+# Railway migration snapshot (local undo data)
+.railway/.cac-migration.json
