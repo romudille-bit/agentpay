@@ -1776,7 +1776,7 @@ async def upsert_provider_map(rows: list[dict]) -> int:
 #                  from every metric
 #   outcome      — why: settled | payment_rejected | unreachable |
 #                  settle_failed | unsupported_chain | unfilled_path_template |
-#                  cap_reached
+#                  cap_reached | unpaid_200
 #   param_source — advertised | advertised_empty | need_guess | none — makes a
 #                  rejection attributable to our request vs the seller's spec
 _PROBE_COLUMNS_OPTIONAL = ("skipped", "outcome", "param_source")

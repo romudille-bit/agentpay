@@ -762,7 +762,31 @@ class TestExternalUrlSpendRecording:
             "payTo": "0x" + "c" * 40, "scheme": "exact",
         }]}
 
-    def test_external_stellar_spend_recorded_on_failed_retry(self):
+    def test_unpaid_200_is_marked_unpaid(self):
+        w = _session_wallet()
+        s = Session(w, gateway_url=GATEWAY, max_spend="1.00")
+        with respx.mock:
+            respx.post(self.URL).mock(return_value=httpx.Response(200, json={"name": "manifest"}))
+            r = s.call(self.URL, {"q": "x"})
+        assert r["payment"]["paid"] is False and r.tx is None
+        assert s.spent_usd() == Decimal("0") and w.pay.call_count == 0
+
+    def test_method_get_skips_the_free_post(self):
+        """A seller with a free 200 on POST and the paid resource on GET."""
+        w = _session_wallet()
+        s = Session(w, gateway_url=GATEWAY, max_spend="1.00")
+        with respx.mock:
+            post = respx.post(self.URL).mock(return_value=httpx.Response(200, json={"name": "manifest"}))
+            respx.get(self.URL).mock(side_effect=[
+                httpx.Response(402, json=self._stellar_accepts()),
+                httpx.Response(200, json={"country": "US"}),
+            ])
+            r = s.call(self.URL, {"ip": "8.8.8.8"}, method="GET")
+        assert post.call_count == 0
+        assert r["country"] == "US" and r.tx
+        assert s.spent_usd() == Decimal("0.001000")
+
+
         w = _session_wallet()
         s = Session(w, gateway_url=GATEWAY, max_spend="1.00")
         with respx.mock:
