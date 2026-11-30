@@ -80,60 +80,13 @@ def latest_sweep(run_prefix: str | None) -> dict | None:
     return sweeps[0] if sweeps else None
 
 
-BASE_RPC = os.environ.get("BASE_RPC_URL", "https://mainnet.base.org")
-TRANSFER_SIG = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
-
-
-def _rpc(method: str, params: list):
-    req = urllib.request.Request(
-        BASE_RPC,
-        data=json.dumps({"jsonrpc": "2.0", "id": 1,
-                         "method": method, "params": params}).encode(),
-        headers={"Content-Type": "application/json", **UA})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        data = json.loads(r.read().decode())
-    if "error" in data:
-        print(f"FATAL: RPC error — {data['error']}")
-        sys.exit(1)
-    return data["result"]
-
-
-def _block_ts(n: int) -> int:
-    return int(_rpc("eth_getBlockByNumber", [hex(n), False])["timestamp"], 16)
-
-
 def wallet_transfers(wallet: str, start: datetime, end: datetime) -> list[dict]:
-    """Outbound USDC Transfer events from `wallet` on Base, via eth_getLogs
-    against the public RPC. Block range is estimated from Base's ~2s block
-    time with a ±300-block margin, then each log's block timestamp is checked
-    exactly. Returns rows shaped for probe.reconcile_settlements:
-    {"to", "value" (atomic str), "hash", "timeStamp"}."""
-    latest = int(_rpc("eth_blockNumber", []), 16)
-    latest_ts = _block_ts(latest)
-
-    def est(ts: float) -> int:
-        return latest - int((latest_ts - ts) // 2)
-
-    from_block = max(0, est(start.timestamp()) - 300)
-    to_block = min(latest, est(end.timestamp()) + 300)
-    logs = _rpc("eth_getLogs", [{
-        "address": USDC_BASE,
-        "fromBlock": hex(from_block), "toBlock": hex(to_block),
-        "topics": [TRANSFER_SIG, "0x" + "0" * 24 + wallet[2:].lower()],
-    }])
-    out = []
-    for log in logs:
-        ts = _block_ts(int(log["blockNumber"], 16))
-        t = datetime.fromtimestamp(ts, tz=timezone.utc)
-        if not (start <= t <= end):
-            continue
-        out.append({
-            "to": "0x" + log["topics"][2][-40:],
-            "value": str(int(log["data"], 16)),
-            "hash": log["transactionHash"],
-            "timeStamp": str(ts),
-        })
-    return out
+    """Outbound USDC Transfer events from `wallet` on Base in the window, via
+    the ledger verifier's RPC path (block search by timestamp, chunked logs,
+    fallback RPC). Rows are shaped for probe.reconcile_settlements."""
+    import asyncio
+    from gateway.services import leg_verifier
+    return asyncio.run(leg_verifier.wallet_transfers(wallet, start, end))
 
 
 def main() -> int:
