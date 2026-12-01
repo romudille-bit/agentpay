@@ -305,3 +305,70 @@ class TestSecurityLegResolution:
             r = await tools_runtime._fetch_pre_trade_check(
                 {"symbol": sym, "size_usd": 25_000, "side": "long"})
             assert r["factors"]["security"]["level"] != "skipped", sym
+
+
+class TestLiquidityAtTradeSize:
+    BOOK = {"depth": [
+        {"notional_usd": 10_000, "slippage_pct": 0.13, "executable": True},
+        {"notional_usd": 50_000, "slippage_pct": 0.26, "executable": True},
+        {"notional_usd": 250_000, "slippage_pct": 0.9, "executable": True},
+    ], "spread_pct": 0.01, "exchange": "binance"}
+
+    def test_slippage_is_read_at_the_trade_size_not_the_next_bucket(self):
+        f = tools_runtime._ptc_liquidity(self.BOOK, 25_000)
+        # 0.13 + (0.26 - 0.13) * 15k/40k
+        assert f["slippage_pct"] == pytest.approx(0.1788, abs=1e-4)
+        assert f["slippage_at_usd"] == 25_000 and f["bucket_usd"] == 50_000
+        assert f["level"] == "caution" and "$25,000" in f["reason"]
+
+    def test_below_the_smallest_bucket_scales_from_zero(self):
+        f = tools_runtime._ptc_liquidity(self.BOOK, 5_000)
+        assert f["slippage_pct"] == pytest.approx(0.065, abs=1e-4)
+        assert f["level"] == "ok"
+
+    def test_exact_bucket_size_is_unchanged(self):
+        f = tools_runtime._ptc_liquidity(self.BOOK, 50_000)
+        assert f["slippage_pct"] == 0.26 and f["slippage_at_usd"] == 50_000
+
+    def test_beyond_visible_depth_is_still_avoid(self):
+        book = {"depth": [{"notional_usd": 10_000, "slippage_pct": 0.05, "executable": True},
+                          {"notional_usd": 50_000, "slippage_pct": None, "executable": False}]}
+        assert tools_runtime._ptc_liquidity(book, 30_000)["level"] == "avoid"
+
+
+class TestCanonicalTokenTraits:
+    def test_mintable_or_proxy_is_ok_for_a_token_in_our_map(self):
+        f = tools_runtime._ptc_security({"risk_level": "caution", "is_mintable": 1, "is_proxy": 0,
+                              "buy_tax": 0, "sell_tax": 0, "is_blacklisted": 0}, "OP")
+        assert f["level"] == "ok" and f["contract_traits"] == ["mintable"]
+        assert f["risk_level"] == "caution"          # GoPlus's own reading is kept
+
+    def test_same_traits_on_an_unknown_contract_stay_caution(self):
+        f = tools_runtime._ptc_security({"risk_level": "caution", "is_proxy": 1})
+        assert f["level"] == "caution"
+
+    def test_a_tax_or_blacklist_flag_keeps_caution_even_when_canonical(self):
+        for extra in ({"sell_tax": 6}, {"is_blacklisted": 1}):
+            f = tools_runtime._ptc_security({"risk_level": "caution", "is_proxy": 1, **extra}, "ARB")
+            assert f["level"] == "caution", extra
+
+    def test_danger_is_never_softened(self):
+        f = tools_runtime._ptc_security({"risk_level": "danger", "is_proxy": 1, "is_honeypot": 1}, "ARB")
+        assert f["level"] == "avoid"
+
+
+class TestTopTraderRatioIsShownNotScored:
+    OI = {"long_short_ratio": 3.0, "oi_change_24h_pct": 1.0,
+          "long_short_ratios": {"Binance": 3.0, "Gate.io": 2.9},
+          "exchanges": [{"exchange": "Binance", "long_short_ratio": 3.0},
+                        {"exchange": "Gate.io", "long_short_ratio": 2.9,
+                         "top_trader_long_short": 0.82}]}
+
+    def test_ratio_is_in_the_factor_and_the_level_is_unchanged(self):
+        f = tools_runtime._ptc_crowding(self.OI, "long")
+        assert f["top_trader_long_short"] == 0.82
+        assert f["level"] == "caution"            # crowded on the account ratio, as before
+
+    def test_absent_when_gate_did_not_answer(self):
+        oi = {**self.OI, "exchanges": self.OI["exchanges"][:1]}
+        assert tools_runtime._ptc_crowding(oi, "long")["top_trader_long_short"] is None

@@ -1622,9 +1622,19 @@ def _ptc_liquidity(ob: dict, size_usd: float) -> dict:
     bucket = next((d for d in buckets if d["notional_usd"] >= size_usd),
                   buckets[-1] if buckets else None)
     slip = bucket.get("slippage_pct") if bucket else None
+    # Slippage at the trade's own size, between the bucket below (or zero) and
+    # the one above. Judging a $25k trade on the $50k bucket overstated it.
+    at_size = slip is not None and bucket["notional_usd"] > size_usd > 0
+    if at_size:
+        below = [d for d in buckets if d["notional_usd"] < size_usd
+                 and d.get("slippage_pct") is not None]
+        x0, y0 = (below[-1]["notional_usd"], below[-1]["slippage_pct"]) if below else (0, 0.0)
+        slip = round(y0 + (slip - y0) * (size_usd - x0) / (bucket["notional_usd"] - x0), 4)
+    where = f"${size_usd:,.0f}" if at_size else (f"${bucket['notional_usd']:,}" if bucket else "")
     out = {
         "bucket_usd":   bucket["notional_usd"] if bucket else None,
         "slippage_pct": slip,
+        "slippage_at_usd": size_usd if at_size else (bucket["notional_usd"] if bucket else None),
         "spread_pct":   ob.get("spread_pct"),
         "exchange":     ob.get("exchange"),
     }
@@ -1632,9 +1642,9 @@ def _ptc_liquidity(ob: dict, size_usd: float) -> dict:
         out.update(level="avoid",
                    reason=f"book can't absorb ~${size_usd:,.0f} without exhausting visible depth")
     elif slip > 0.5:
-        out.update(level="avoid", reason=f"~{slip}% slippage at ${bucket['notional_usd']:,} — thin book")
+        out.update(level="avoid", reason=f"~{slip}% slippage at {where} — thin book")
     elif slip > 0.1:
-        out.update(level="caution", reason=f"~{slip}% slippage at ${bucket['notional_usd']:,}")
+        out.update(level="caution", reason=f"~{slip}% slippage at {where}")
     else:
         out.update(level="ok", reason=f"fills within {slip}% of best price")
     return out
@@ -1674,7 +1684,13 @@ def _ptc_crowding(oi: dict, side: str) -> dict:
     out = {"long_short_ratio": lsr, "oi_change_24h_pct": ch24,
            "total_oi_usd": oi.get("total_oi_usd"),
            "long_short_venues": len(oi.get("long_short_ratios") or {}),
-           "long_short_spread": oi.get("long_short_spread")}
+           "long_short_spread": oi.get("long_short_spread"),
+           # Gate's size-weighted ratio for large accounts. Shown, not scored:
+           # it has been below 1 on nearly every check, whatever came next.
+           "top_trader_long_short": next(
+               (e["top_trader_long_short"] for e in oi.get("exchanges") or []
+                if isinstance(e, dict) and e.get("top_trader_long_short") is not None),
+               None)}
     crowded_same_side = (
         (side == "long" and lsr is not None and lsr > 2.5)
         or (side == "short" and lsr is not None and lsr < 0.5)
@@ -1746,7 +1762,7 @@ async def _ptc_stacks_token(symbol: str, raw: str) -> dict | None:
         return await bitflow.resolve(client, raw if "." in raw else symbol)
 
 
-def _ptc_security(sec: dict | None) -> dict:
+def _ptc_security(sec: dict | None, canonical: str | None = None) -> dict:
     if sec is None:
         # Legacy sentinel — kept for tolerance, but _fetch_pre_trade_check
         # no longer produces it: every path now yields ran / n/a / unknown.
@@ -1755,8 +1771,20 @@ def _ptc_security(sec: dict | None) -> dict:
         return {"level": "unknown", "reason": f"security scan unavailable: {sec['error']}"}
     level = {"danger": "avoid", "caution": "caution", "safe": "ok"}.get(
         sec.get("risk_level", ""), "unknown")
-    return {"level": level, "risk_level": sec.get("risk_level"),
-            "reason": f"GoPlus risk level: {sec.get('risk_level', 'unknown')}"}
+    out = {"level": level, "risk_level": sec.get("risk_level"),
+           "reason": f"GoPlus risk level: {sec.get('risk_level', 'unknown')}"}
+    # Mintable or upgradeable is how many large tokens are built (OP, ARB). For
+    # a token in our own map it is information; for any other contract, or
+    # with a tax or blacklist flag, the caution stands.
+    traits = [name for key, name in (("is_mintable", "mintable"), ("is_proxy", "proxy"))
+              if sec.get(key)]
+    other = ((sec.get("buy_tax") or 0) > 5 or (sec.get("sell_tax") or 0) > 5
+             or sec.get("is_blacklisted"))
+    if canonical and level == "caution" and traits and not other:
+        out.update(level="ok", contract_traits=traits,
+                   reason=f"{canonical} contract is {' and '.join(traits)}, "
+                          "expected for this token; no tax or blacklist flag")
+    return out
 
 
 async def _fetch_pre_trade_check(params: dict) -> dict:
@@ -1799,6 +1827,7 @@ async def _fetch_pre_trade_check(params: dict) -> dict:
     #   explicit token_address > known-token map > native (n/a) > unknown.
     chain = params.get("chain", "ethereum")
     security_static: dict | None = None
+    canonical: str | None = None      # set only when the contract is from our map
     if use_bitflow and not token_address:
         if symbol in _PTC_STACKS_NATIVE:
             security_static = _ptc_na(f"{symbol} is a native Stacks asset — no contract "
@@ -1813,6 +1842,7 @@ async def _fetch_pre_trade_check(params: dict) -> dict:
         known = _PTC_KNOWN_TOKENS.get(symbol)
         if known:
             chain, token_address = known
+            canonical = symbol
         elif symbol in _PTC_NATIVE_ASSETS or symbol in _PTC_STACKS_NATIVE:
             # No contract exists; visibly N/A rather than silently absent.
             # Stacks-native symbols land here when the caller forces venue=cex.
@@ -1867,7 +1897,7 @@ async def _fetch_pre_trade_check(params: dict) -> dict:
         "carry":     _ptc_carry(comp["funding_rates"], side) if perp_symbol else no_perp,
         "crowding":  _ptc_crowding(comp["open_interest"], side) if perp_symbol else no_perp,
         "security":  (security_static if security_static is not None
-                      else _ptc_security(comp.get("token_security"))),
+                      else _ptc_security(comp.get("token_security"), canonical)),
     }
     if use_cex and use_bitflow:
         factors["dex_liquidity"] = bf_factor
