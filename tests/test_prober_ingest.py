@@ -659,3 +659,40 @@ def test_plan_estimate_rejects_an_oversize_step_list():
         json={"steps": [{"tool": "token_price"} for _ in range(plan._MAX_PLAN_STEPS + 1)]},
     )
     assert too_many.status_code == 422
+
+
+def test_run_summary_gets_the_window_scores(monkeypatch):
+    """The ledger must agree with /scores.json: the stored run carries the
+    window scores of the services this sweep touched, not the sweep's own."""
+    monkeypatch.setattr(settings, "FLAGSHIP_INGEST_SECRET", "s3cr3t")
+    bad = dict(settle_ok=True, http_ok=False, response_nonempty=False)
+    other = "https://other.example.com/tool"
+    history = [_paid_probe(**bad), _paid_probe(probed_at=_ago(4), **bad),
+               _paid_probe(url=other, probed_at=_ago(5))]
+    calls = _patch_store(monkeypatch, window=history)
+    local = [{"resource_url": "https://api.example.com/tools/x",
+              "paid_probes": 1, "flags": ["no_delivery_unconfirmed"], "scope": "sweep"}]
+    run = {"run_at_iso": _ago(0), "note": "AgentPay prober",
+           "findings": {"probe_sweep": {"scores": local, "t1": {"settled": 1}}}}
+    r = _client().post("/v1/prober/run", headers=SECRET_HDR,
+                       json={"probes": [_paid_probe(**bad)], "run": run})
+    assert r.status_code == 200
+    sweep = calls["run"]["findings"]["probe_sweep"]
+    assert [s["resource_url"] for s in sweep["scores"]] == ["https://api.example.com/tools/x"]
+    s = sweep["scores"][0]
+    assert s["scope"] == "window" and s["paid_probes"] == 2
+    assert "took_payment_no_delivery" in s["flags"]
+    assert sweep["t1"] == {"settled": 1}                      # per-sweep counts untouched
+    assert "1 flagged took_payment_no_delivery, 0 unconfirmed" in calls["run"]["note"]
+
+
+def test_run_summary_keeps_sweep_scores_when_window_unreadable(monkeypatch):
+    monkeypatch.setattr(settings, "FLAGSHIP_INGEST_SECRET", "s3cr3t")
+    calls = _patch_store(monkeypatch, window=[])
+    local = [{"resource_url": "https://api.example.com/tools/x", "scope": "sweep"}]
+    run = {"run_at_iso": _ago(0), "note": "n",
+           "findings": {"probe_sweep": {"scores": local}}}
+    _client().post("/v1/prober/run", headers=SECRET_HDR,
+                   json={"probes": [_paid_probe()], "run": run})
+    assert calls["run"]["findings"]["probe_sweep"]["scores"] == local
+    assert calls["run"]["note"] == "n"

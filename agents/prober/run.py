@@ -538,9 +538,9 @@ def main() -> int:
             f"{_uchains} — no settlement rail, tracked as unmet demand, NOT a "
             f"delivery failure")
 
-    # 4. SCORE — local pass over this run's rows for the note/log; the
-    # AUTHORITATIVE scores are rebuilt gateway-side over the full 30d window
-    # at ingest (the runner is credential-free and holds no history).
+    # 4. SCORE — local pass over this run's rows for the log. The gateway
+    # rebuilds the window scores at ingest and puts those in the run summary
+    # (the runner is credential-free and holds no history).
     scores = probe.score(probes)
     flagged = [r for r in scores if probe.FLAG_NO_DELIVERY in r["flags"]]
     for r in flagged:
@@ -560,8 +560,9 @@ def main() -> int:
         by_outcome[p.get("outcome") or "?"] = by_outcome.get(p.get("outcome") or "?", 0) + 1
     rejected = by_outcome.get("payment_rejected", 0)
     unreachable = by_outcome.get("unreachable", 0)
-    unconfirmed = [r for r in scores
-                   if probe.FLAG_NO_DELIVERY_UNCONFIRMED in r["flags"]]
+    no_delivery_now = sum(1 for p in paid_rows if not p.get("skipped")
+                          and probe.took_payment_no_delivery(p))
+    scores = probe.sweep_scores(scores)
     board = probe.need_leaderboard(scores)
     contested = {n: rows for n, rows in board.items() if len(rows) > 1}
     # The note is what a human skims on /ledger, so it has to carry the bad
@@ -571,8 +572,7 @@ def main() -> int:
     note = (f"AgentPay prober — {run_at}\n"
             f"Probed {len(sel['t0'])} services ({scoreable} settled+scoreable "
             f"paid probes) across {len(needs)} needs; {t0_wf} well-formed 402s; "
-            f"{len(flagged)} flagged {probe.FLAG_NO_DELIVERY}, "
-            f"{len(unconfirmed)} unconfirmed")
+            f"{no_delivery_now} settled without delivery in this sweep")
     if rejected:
         note += (f"; {rejected} probe(s) transmitted a payment the seller "
                  f"rejected — settlement unconfirmed, excluded from delivery "
