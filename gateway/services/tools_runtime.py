@@ -1684,7 +1684,13 @@ def _ptc_crowding(oi: dict, side: str) -> dict:
     out = {"long_short_ratio": lsr, "oi_change_24h_pct": ch24,
            "total_oi_usd": oi.get("total_oi_usd"),
            "long_short_venues": len(oi.get("long_short_ratios") or {}),
-           "long_short_spread": oi.get("long_short_spread")}
+           "long_short_spread": oi.get("long_short_spread"),
+           # Gate's size-weighted ratio for large accounts. Shown, not scored:
+           # it has been below 1 on nearly every check, whatever came next.
+           "top_trader_long_short": next(
+               (e["top_trader_long_short"] for e in oi.get("exchanges") or []
+                if isinstance(e, dict) and e.get("top_trader_long_short") is not None),
+               None)}
     crowded_same_side = (
         (side == "long" and lsr is not None and lsr > 2.5)
         or (side == "short" and lsr is not None and lsr < 0.5)

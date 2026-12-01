@@ -355,3 +355,20 @@ class TestCanonicalTokenTraits:
     def test_danger_is_never_softened(self):
         f = tools_runtime._ptc_security({"risk_level": "danger", "is_proxy": 1, "is_honeypot": 1}, "ARB")
         assert f["level"] == "avoid"
+
+
+class TestTopTraderRatioIsShownNotScored:
+    OI = {"long_short_ratio": 3.0, "oi_change_24h_pct": 1.0,
+          "long_short_ratios": {"Binance": 3.0, "Gate.io": 2.9},
+          "exchanges": [{"exchange": "Binance", "long_short_ratio": 3.0},
+                        {"exchange": "Gate.io", "long_short_ratio": 2.9,
+                         "top_trader_long_short": 0.82}]}
+
+    def test_ratio_is_in_the_factor_and_the_level_is_unchanged(self):
+        f = tools_runtime._ptc_crowding(self.OI, "long")
+        assert f["top_trader_long_short"] == 0.82
+        assert f["level"] == "caution"            # crowded on the account ratio, as before
+
+    def test_absent_when_gate_did_not_answer(self):
+        oi = {**self.OI, "exchanges": self.OI["exchanges"][:1]}
+        assert tools_runtime._ptc_crowding(oi, "long")["top_trader_long_short"] is None
