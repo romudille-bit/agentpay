@@ -1517,6 +1517,29 @@ async def _fetch_web_search(client: httpx.AsyncClient, params: dict) -> dict:
     }
 
 
+def _yahoo_daily_quote(result: dict) -> dict:
+    """Last price and one-session change from a Yahoo chart result. Measured
+    against the previous session's close, not meta.chartPreviousClose, which is
+    the close before the whole requested range (five sessions at range=5d)."""
+    meta = result.get("meta") or {}
+    quote = ((result.get("indicators") or {}).get("quote") or [{}])[0] or {}
+    bars = quote.get("close") or []
+    closes = [c for c in bars if c is not None]
+    price = meta.get("regularMarketPrice") or (closes[-1] if closes else None)
+
+    # The latest bar is the session `price` belongs to. If Yahoo has not filled
+    # its close yet, every remaining close is already a previous session.
+    latest_missing = bool(bars) and bars[-1] is None
+    prior = closes if latest_missing else closes[:-1]
+    prev_close = prior[-1] if prior else meta.get("previousClose")
+
+    change_pct = (
+        round((price - prev_close) / prev_close * 100, 2)
+        if price and prev_close else None
+    )
+    return {"price": price, "change_pct": change_pct}
+
+
 async def _fetch_market_snapshot(client: httpx.AsyncClient) -> dict:
     """Macro + crypto market snapshot in one call.
 
@@ -1537,11 +1560,7 @@ async def _fetch_market_snapshot(client: httpx.AsyncClient) -> dict:
             )
             r.raise_for_status()
             result = r.json().get("chart", {}).get("result", [{}])[0]
-            meta = result.get("meta", {})
-            price = meta.get("regularMarketPrice") or meta.get("previousClose", 0)
-            prev_close = meta.get("chartPreviousClose") or meta.get("previousClose", price)
-            change_pct = round((price - prev_close) / prev_close * 100, 2) if prev_close else None
-            return {"price": price, "change_pct": change_pct}
+            return _yahoo_daily_quote(result)
         except Exception as e:
             logger.warning(f"Yahoo Finance {symbol} error: {e}")
             return {"price": None, "change_pct": None}
