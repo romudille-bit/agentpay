@@ -26,6 +26,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from agents.prober.probe import need_leaderboard as _need_leaderboard
+from agents.prober.probe import with_window_scores
 from agents.prober.probe import score
 from gateway import radar
 from gateway._limiter import limiter
@@ -579,6 +580,9 @@ async def prober_ingest(request: Request,
     run_stored = False
     run = payload.get("run")
     if isinstance(run, dict) and run:
+        if window:
+            # The runner only knows this sweep; the ledger shows the window.
+            run = with_window_scores(run, probes, scores)
         run_stored = await insert_flagship_run(run)
 
     # the sweep's payTo → provider resolution, once per sweep. The

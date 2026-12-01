@@ -1173,3 +1173,8 @@ class TestMoneyEnvKnobsStopTheRun:
         assert prober_run.env_money("PROBER_MAX_SPEND", "0.50", lambda m: None) == D("0.50")
         monkeypatch.setenv("PROBER_MAX_SPEND", "1.25")
         assert prober_run.env_money("PROBER_MAX_SPEND", "0.50", lambda m: None) == D("1.25")
+
+
+def test_sweep_scores_make_no_window_claim():
+    rows = probe.sweep_scores(probe.score([probe_row(days_ago=0)], now=NOW))
+    assert rows and all(r["scope"] == "sweep" and "window_days" not in r for r in rows)

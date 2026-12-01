@@ -845,6 +845,33 @@ def need_leaderboard(scores: Iterable[dict],
     return dict(sorted(board.items()))
 
 
+def sweep_scores(scores: Iterable[dict]) -> list[dict]:
+    """One sweep's own scores, for the run summary. PURE. They cover that
+    sweep's rows only, so they carry scope "sweep" and no window_days."""
+    return [{**{k: v for k, v in r.items() if k != "window_days"}, "scope": "sweep"}
+            for r in scores]
+
+
+def with_window_scores(run: dict, probes: Iterable[dict],
+                       scores: Iterable[dict]) -> dict:
+    """The run summary with the window scores of the services this sweep
+    touched, so the ledger agrees with /scores.json. PURE; returns a copy."""
+    sweep = ((run.get("findings") or {}).get("probe_sweep"))
+    if not isinstance(sweep, dict):
+        return run
+    urls = {p.get("resource_url") for p in probes}
+    rows = [{**r, "scope": "window"} for r in scores
+            if r.get("resource_url") in urls]
+    flagged = sum(1 for r in rows if FLAG_NO_DELIVERY in (r.get("flags") or []))
+    unconfirmed = sum(1 for r in rows
+                      if FLAG_NO_DELIVERY_UNCONFIRMED in (r.get("flags") or []))
+    days = rows[0].get("window_days", WINDOW_DAYS) if rows else WINDOW_DAYS
+    note = (f"{run.get('note') or ''}\n{days}-day window for these services: "
+            f"{flagged} flagged {FLAG_NO_DELIVERY}, {unconfirmed} unconfirmed").strip()
+    return {**run, "note": note, "findings": {**run["findings"], "probe_sweep": {
+        **sweep, "scores": rows, "need_leaderboard": need_leaderboard(rows)}}}
+
+
 def reconcile_settlements(entries: Iterable[dict],
                           transfers: Iterable[dict]) -> list[dict]:
     """Match a run receipt's payment entries against on-chain USDC transfers
