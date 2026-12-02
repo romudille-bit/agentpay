@@ -254,7 +254,8 @@ def test_scores_json_counts_guard_fetches_only(monkeypatch):
     c = _client()
     c.get("/scores.json", headers={"user-agent": "curl/8.5.0"})
     assert not probe_rollup._guard_counts
-    c.get("/scores.json", headers={"user-agent": "x402-guard/0.1.1", "cf-connecting-ip": "203.0.113.7"})
+    c.get("/scores.json", headers={"user-agent": "x402-guard/0.1.1", "host": "agentpay.tools",
+                                    "cf-connecting-ip": "203.0.113.7"})
     (day, ua, caller), = probe_rollup._guard_counts.keys()
     assert ua == "x402-guard/0.1.1"
     assert caller == probe_rollup.caller_tag("203.0.113.7")

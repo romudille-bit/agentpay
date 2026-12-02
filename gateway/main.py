@@ -16,6 +16,7 @@ Run with:
 import asyncio
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 
 import httpx
@@ -51,6 +52,18 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+
+class _RedactKeys(logging.Filter):
+    """httpx logs every request URL at INFO; keep API keys in a query out of it."""
+    _key = re.compile(r"(?i)\b(api_?key|key|token)=[^&\s\"']+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg, record.args = self._key.sub(r"\1=***", record.getMessage()), ()
+        return True
+
+
+logging.getLogger("httpx").addFilter(_RedactKeys())
 
 
 async def _keepalive_loop():

@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     # free-funnel registry prices are untouched.
     TESTNET_PAID_TOOLS: str = ""
 
+    # Hosts served through Cloudflare, comma-separated. CF-Connecting-IP is
+    # read as the caller's address on these hosts only.
+    CLOUDFLARE_HOSTS: str = "agentpay.tools,www.agentpay.tools"
+
     # Base / EVM payment option (via Coinbase CDP x402 facilitator)
     # Default network is mainnet ("base") to match BASE_RPC_URL below — using
     # "base-sepolia" with a mainnet RPC produced silent verification failures
