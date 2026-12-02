@@ -31,7 +31,7 @@ from pydantic import BaseModel
 import registry
 from gateway import base as base_pay
 from gateway import stellar_x402
-from gateway._limiter import limiter
+from gateway._limiter import client_ip, limiter
 from gateway import payment_response
 from gateway.config import GATEWAY_URL, settings
 from gateway.services import paid_inputs
@@ -602,7 +602,7 @@ async def create_session(
     # advance.
     insert_task = None
     if sb_enabled():
-        settle_ip = request.client.host if request.client else None
+        settle_ip = client_ip(request) or None
         settle_ua = request.headers.get("user-agent")
         insert_task = asyncio.create_task(insert_pending_payment_log(
             payment_id=payment_id,

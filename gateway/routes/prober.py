@@ -29,7 +29,7 @@ from agents.prober.probe import need_leaderboard as _need_leaderboard
 from agents.prober.probe import with_window_scores
 from agents.prober.probe import score
 from gateway import radar
-from gateway._limiter import limiter
+from gateway._limiter import client_ip, limiter
 from gateway.config import settings
 from gateway.services import probe_rollup
 from gateway.services.supabase import (
@@ -82,12 +82,6 @@ def service_has_probe_data(row: dict) -> bool:
         return False
 
 
-def _caller_ip(request: Request) -> str:
-    h = request.headers
-    fwd = (h.get("x-forwarded-for") or "").split(",")[0].strip()
-    return h.get("cf-connecting-ip") or fwd or (request.client.host if request.client else "")
-
-
 @router.get("/scores.json")
 async def scores_json(request: Request):
     """Public delivery scores — the Prober's findings.
@@ -101,7 +95,7 @@ async def scores_json(request: Request):
 
     ua = request.headers.get("user-agent") or ""
     if ua.startswith("x402-guard"):
-        probe_rollup.record_guard_fetch(ua, _caller_ip(request))
+        probe_rollup.record_guard_fetch(ua, client_ip(request))
 
     from gateway.radar import _delivery_why
     from gateway.radar import normalize_network as _norm_net

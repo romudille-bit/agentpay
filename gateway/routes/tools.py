@@ -47,7 +47,7 @@ from gateway import base as base_pay
 from gateway import stacks as stacks_pay
 from gateway import payment_response
 from gateway import stellar_x402
-from gateway._limiter import limiter, wallet_or_ip
+from gateway._limiter import client_ip as caller_ip, limiter, wallet_or_ip
 from gateway.config import GATEWAY_URL, settings
 from gateway.services.supabase import (
     correlate_pending_challenge,
@@ -59,7 +59,7 @@ from gateway.services.supabase import (
     sb_enabled,
     update_payment_log_state,
 )
-from gateway.services import paid_inputs
+from gateway.services import paid_inputs, tool_inputs
 from gateway.services import probe_rollup
 from gateway.services import sessions
 from gateway.services.tools_runtime import real_tool_response
@@ -1918,7 +1918,7 @@ async def _execute_and_log(
     swept to 'abandoned' (x402-v2 doesn't echo the UUID back).
     """
     receipt_network = auth.get("network") or f"stellar-{settings.STELLAR_NETWORK}"
-    client_ip       = request.client.host if request.client else None
+    client_ip       = caller_ip(request) or None
     user_agent_str  = request.headers.get("user-agent")
     tx_hash         = auth.get("tx_hash", "")
 
@@ -2222,6 +2222,14 @@ async def call_tool(
         refused = paid_inputs.refusal(resolved, body.parameters)
         if refused is not None:
             logger.info(f"[CALL] tool={tool_name} refused before settle: missing inputs")
+            return refused
+
+    # Nothing charged yet (a free call, or a payment not yet settled): refuse
+    # arguments of the wrong shape before any upstream call.
+    if _is_free_tool or not x_payment:
+        refused = tool_inputs.refusal(resolved, body.parameters)
+        if refused is not None:
+            logger.info(f"[CALL] tool={tool_name} refused: invalid parameters")
             return refused
 
     if x_payment:

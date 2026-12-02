@@ -171,6 +171,32 @@ def _is_scanner(ua):
     return _is_self_test(u) or _is_spoofed_browser(u)
 
 
+# Security fuzzers run our own MCP client, so the User-Agent says nothing. What
+# gives them away is the payload: callback hosts, cloud metadata addresses,
+# shell and template injection. A wallet with such payloads on several rows is
+# a scanner on all its rows.
+FUZZ_MARKERS = [
+    "ls-oob", "169.254.", "metadata.google.internal", "file:///etc/passwd",
+    "$(", "`", "${ifs", "{{", "__import__", "--upload-pack", "proxycommand",
+    "; curl", "| curl", ";sleep", "; sleep",
+]
+FUZZ_MIN_ROWS = 3
+
+
+def _has_fuzz_payload(r):
+    params = r.get("parameters")
+    if not params:
+        return False
+    text = (params if isinstance(params, str) else json.dumps(params)).lower()
+    return any(m in text for m in FUZZ_MARKERS)
+
+
+def _fuzz_wallets(rows):
+    hits = Counter(_wallet_key(r.get("agent_address")).lower() for r in rows
+                   if r.get("agent_address") and _has_fuzz_payload(r))
+    return {w for w, n in hits.items() if n >= FUZZ_MIN_ROWS}
+
+
 def _fetch(url, key, since_iso):
     """Page through payment_logs (PostgREST caps each page at 1000)."""
     base = f"{url.rstrip('/')}/rest/v1/payment_logs"
@@ -178,7 +204,7 @@ def _fetch(url, key, since_iso):
     rows, offset, page = [], 0, 1000
     while True:
         q = urllib.parse.urlencode({
-            "select": "created_at,tool_name,agent_address,client_ip,user_agent,amount_usdc,state,network",
+            "select": "created_at,tool_name,agent_address,client_ip,user_agent,amount_usdc,state,network,parameters",
             "created_at": f"gte.{since_iso}",
             "order": "created_at.desc",
         })
@@ -228,8 +254,14 @@ def main():
     # remainder (likely-human/agent). Scanner is bucketed first so it never lands
     # in "real" or "crawler" counts. Pass --with-scanner to fold it back in.
     keep_scanner = "--with-scanner" in sys.argv
-    scanner = [] if keep_scanner else [r for r in real if _is_scanner(r.get("user_agent"))]
-    rest    = real if keep_scanner else [r for r in real if not _is_scanner(r.get("user_agent"))]
+    fuzz_wallets = _fuzz_wallets(real)
+
+    def _is_noise(r):
+        return (_is_scanner(r.get("user_agent"))
+                or (r.get("agent_address") or "").lower() in fuzz_wallets)
+
+    scanner = [] if keep_scanner else [r for r in real if _is_noise(r)]
+    rest    = real if keep_scanner else [r for r in real if not _is_noise(r)]
     crawler = [r for r in rest if _is_crawler(r.get("user_agent")) or _is_monitor(r.get("agent_address"))]
     non_crawl = [r for r in rest if not (_is_crawler(r.get("user_agent")) or _is_monitor(r.get("agent_address")))]
 
@@ -251,7 +283,7 @@ def main():
         and (_is_crawler(r.get("user_agent")) or _is_scanner(r.get("user_agent")))
     }
     bot_wallets.discard("")
-    bot_wallets |= MONITOR_ADDRESSES
+    bot_wallets |= MONITOR_ADDRESSES | fuzz_wallets
     paying_wallets = {
         (r.get("agent_address") or "").lower()
         for r in non_crawl
@@ -285,8 +317,10 @@ def main():
         n_axios  = sum(1 for r in scanner if "axios/1.14.0" in (r.get("user_agent") or "").lower())
         n_spoof  = sum(1 for r in scanner if _is_spoofed_browser(r.get("user_agent")))
         n_smoke  = sum(1 for r in scanner if _is_self_test(r.get("user_agent")))
+        n_fuzz   = sum(1 for r in scanner if (r.get("agent_address") or "").lower() in fuzz_wallets)
         print(f"  └─ noise scanner        : {len(scanner)}   (abandons every 402, never pays; --with-scanner to include)")
         print(f"     ├─ axios/1.14.0      : {n_axios}")
+        print(f"     ├─ security scanner  : {n_fuzz}   ({len(fuzz_wallets)} wallet(s) sending injection payloads)")
         print(f"     ├─ spoofed browser UA: {n_spoof}   (fake iPhone/Chrome on an API endpoint — not a human)")
         print(f"     └─ our own smoke test: {n_smoke}   (free_v2_smoke.py — not traffic)")
     print(f"  └─ crawlers/indexers    : {len(crawler)}   (Bazaar/x402 directories, monitors, probes — not users)")
@@ -368,7 +402,8 @@ def main():
     # the agent_address on agentpay-mcp/* UA rows is finally a stable install
     # id. Pre-2.5.0 rows carry mcp-free-<uuid>, regenerated per process start —
     # counted separately as "legacy ephemeral" and NOT installs.
-    mcp_rows = [r for r in real if (r.get("user_agent") or "").startswith("agentpay-mcp/")]
+    mcp_rows = [r for r in real if (r.get("user_agent") or "").startswith("agentpay-mcp/")
+                and (r.get("agent_address") or "").lower() not in fuzz_wallets]
     if mcp_rows:
         persisted = [r for r in mcp_rows
                      if (r.get("agent_address") or "").startswith("0x")]

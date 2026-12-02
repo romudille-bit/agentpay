@@ -19,7 +19,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from gateway._limiter import limiter
+from gateway._limiter import client_ip as caller_ip, limiter
 from gateway.config import GATEWAY_URL, settings
 from gateway.services import supabase as sb
 
@@ -216,7 +216,7 @@ async def faucet_json(request: Request):
     # _FAUCET_IP_LOG still gates with the same window. Either store
     # finding the IP triggers the cooldown — the OR is intentional, we
     # err on the side of slightly tighter rate limiting.
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = caller_ip(request) or "unknown"
     now = _time.time()
     _prune_faucet_log(now)
 

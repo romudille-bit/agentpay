@@ -21,7 +21,7 @@ import httpx
 from gateway.config import settings
 from gateway.services import bitflow
 from gateway.services.cache import CACHE_TTL, cache_get, cache_set
-from gateway.services import funding_spread, sbtc_peg
+from gateway.services import funding_spread, sbtc_peg, tool_inputs
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,31 @@ _ERC20_CONTRACTS: dict[str, str] = {
     "SHIB": "0x95ad61b0a150d79219dcf64e1e6cc01f0b64c4ce",
 }
 
+def _safe_error(e: Exception) -> str:
+    """An upstream failure as host and status only. str(e) on an httpx error
+    carries the full URL, and some upstreams take our API key in the query."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"upstream {e.request.url.host} returned {e.response.status_code}"
+    if isinstance(e, httpx.HTTPError):
+        try:
+            host = e.request.url.host
+        except RuntimeError:
+            host = "request"
+        return f"upstream {host} failed ({type(e).__name__})"
+    # Not an HTTP failure: the type and where it was raised, never the message.
+    tb = e.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    where = f" at line {tb.tb_lineno}" if tb is not None else ""
+    return f"tool failed ({type(e).__name__}{where})"
+
+
 async def real_tool_response(tool_name: str, params: dict) -> dict:
+    # Second line of defence: the call route refuses these with a 400 first.
+    bad = tool_inputs.invalid(tool_name, params)
+    if bad:
+        return tool_inputs.error_result(bad)
+
     # Build cache key (include params for tools where they matter)
     if tool_name in CACHE_TTL:
         cache_key = f"{tool_name}:{sorted(params.items())}"
@@ -117,8 +141,8 @@ async def real_tool_response(tool_name: str, params: dict) -> dict:
             else:
                 result = {"error": f"No real API implementation for tool: {tool_name}"}
         except Exception as e:
-            logger.error(f"Real API error for {tool_name}: {e}")
-            result = {"error": str(e)}
+            result = {"error": _safe_error(e)}
+            logger.error(f"Real API error for {tool_name}: {result['error']}")
 
     if cache_key and "error" not in result:
         cache_set(cache_key, result, CACHE_TTL[tool_name])
@@ -426,9 +450,12 @@ async def _fetch_dune_query(client: httpx.AsyncClient, params: dict) -> dict:
     if not settings.DUNE_API_KEY:
         return {"error": "DUNE_API_KEY not configured"}
 
-    query_id = params.get("query_id")
-    if not query_id:
-        return {"error": "query_id is required"}
+    try:
+        query_id = int(params.get("query_id") or 0)
+    except (TypeError, ValueError):
+        query_id = 0
+    if query_id <= 0:
+        return {"error": "query_id is required (an integer)"}
 
     query_parameters = params.get("query_parameters", {})
     limit = int(params.get("limit", 25))
@@ -475,7 +502,7 @@ async def _fetch_dune_query(client: httpx.AsyncClient, params: dict) -> dict:
         timeout=15.0,
     )
     if exec_resp.status_code != 200:
-        return {"error": f"Dune execute failed: {exec_resp.text}"}
+        return {"error": f"Dune execute failed (http {exec_resp.status_code})"}
 
     execution_id = exec_resp.json().get("execution_id")
 
@@ -1599,7 +1626,7 @@ async def _fetch_market_snapshot(client: httpx.AsyncClient) -> dict:
             if isinstance(result, dict):
                 return float(result.get("ProposeGasPrice", 0))
         except Exception as e:
-            logger.warning(f"Gas tracker market_snapshot error: {e}")
+            logger.warning(f"Gas tracker market_snapshot error: {_safe_error(e)}")
         return None
 
     # Fetch all in parallel
