@@ -10,7 +10,7 @@ and `pre_trade_check` survived only because a real customer buys them every
 
 So the fix is not a bigger name or a one-off reindex. It is recurring traffic.
 
-Design — check free, settle only on a miss:
+Design — check free, settle only on a miss or just before one:
 
   * The check is a free, read-only Bazaar search. Cadence guessing is avoided
     entirely: we do not settle on a schedule and hope it is inside the decay
@@ -25,6 +25,12 @@ Design — check free, settle only on a miss:
     an API change or a degraded index, not absence.
   * How often this has to fire IS the decay-rate measurement asks for.
     Every fire is logged, so the run log is the dataset.
+  * Settle-on-miss alone leaves a hole: measured 2026-12-06, `sbtc_peg` aged
+    out of the index 30 days after its last Base settle, minutes after the
+    daily run, and stayed gone until the next one. So an indexed listing whose
+    `lastCalledAt` is older than REFRESH_AFTER_DAYS is refreshed BEFORE it
+    drops. That is one $0.01 settle per quiet tool roughly every 25 days. A
+    listing with no readable `lastCalledAt` is left alone (fail closed).
 
 On honesty: the flagship analyst is a disclosed AgentPay-operated agent that
 pays for AgentPay tools with its own funded wallet (see this package's run.py
@@ -39,6 +45,7 @@ All I/O is injected, so the tests need no network and no wallet.
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import urllib.parse
 import urllib.request
@@ -55,6 +62,11 @@ PROBE_QUERY = "agentpay"
 SESSION_RESOURCE_URL = "https://agentpay.tools/v1/session/create"
 
 KEEPALIVE_PARAMS = {"max_spend": "0.10"}
+
+# Bazaar dropped a listing 30 days after its last CDP-settled call (measured
+# 2026-12-06). Refresh an indexed listing once its last call is older than
+# this, which leaves five daily runs of margin before the drop.
+REFRESH_AFTER_DAYS = 25
 
 # The other paid tools, each probed by its own Bazaar service name: the brand
 # query returns only some of them. (tool, service name, params a settle sends)
@@ -99,11 +111,52 @@ def is_indexed(payload: dict, resource_url: str = SESSION_RESOURCE_URL) -> bool:
     return resource_url.rstrip("/") in indexed_urls(payload)
 
 
+def _parse_ts(value) -> _dt.datetime | None:
+    """Bazaar timestamps look like 2026-11-28T03:30:58.2Z, with a fraction of
+    any length or none. Parse to an aware UTC datetime; None if unreadable."""
+    if not isinstance(value, str) or len(value) < 19:
+        return None
+    try:
+        t = _dt.datetime.strptime(value[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    return t.replace(tzinfo=_dt.timezone.utc)
+
+
+def last_called_at(payload: dict,
+                   resource_url: str = SESSION_RESOURCE_URL) -> _dt.datetime | None:
+    """When Bazaar last saw a settled call for this listing, or None."""
+    want = resource_url.rstrip("/")
+    for row in (payload or {}).get("resources", []) or []:
+        res = row.get("resource")
+        url = res if isinstance(res, str) else (res or {}).get("url", "")
+        if url.rstrip("/") != want:
+            continue
+        raw = row.get("lastCalledAt")
+        if raw is None and isinstance(res, dict):
+            raw = res.get("lastCalledAt")
+        return _parse_ts(raw)
+    return None
+
+
+def days_since_last_call(payload: dict, resource_url: str = SESSION_RESOURCE_URL,
+                         now: _dt.datetime | None = None) -> float | None:
+    """Age of the listing's last settled call in days; None when unknown."""
+    seen = last_called_at(payload, resource_url)
+    if seen is None:
+        return None
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    return (now - seen).total_seconds() / 86400
+
+
 def keepalive(session, log, *, search=_search, query: str = PROBE_QUERY,
               resource_url: str = SESSION_RESOURCE_URL,
               enabled: bool = True, price=None,
-              tool: str = "session_create", params: dict | None = None) -> dict:
-    """Check one listing; settle one $0.01 call of `tool` only if it is gone.
+              tool: str = "session_create", params: dict | None = None,
+              now: _dt.datetime | None = None,
+              refresh_after_days: float = REFRESH_AFTER_DAYS) -> dict:
+    """Check one listing; settle one $0.01 call of `tool` if it is gone, or if
+    its last settled call is old enough that it is about to drop.
 
     `session` is the analyst's live Session (budget cap enforced by it).
     Returns a JSON-safe dict for the run payload. Never raises.
@@ -132,19 +185,29 @@ def keepalive(session, log, *, search=_search, query: str = PROBE_QUERY,
         return {"ran": True, "indexed": None, "settled": False,
                 "reason": "implausible payload: resources missing/empty"}
 
-    if is_indexed(payload, resource_url):
-        log(f"keepalive: {tool} listing is indexed — nothing to do ($0.00)")
-        return {"ran": True, "indexed": True, "settled": False,
-                "reason": "already indexed"}
-
-    log(f"keepalive: {tool} listing MISSING from Bazaar "
-        f"({len(indexed_urls(payload))} results for {query!r}) — refreshing it")
+    indexed = is_indexed(payload, resource_url)
+    if indexed:
+        age = days_since_last_call(payload, resource_url, now)
+        if age is None or age <= refresh_after_days:
+            seen = "unknown" if age is None else f"{age:.0f}d ago"
+            log(f"keepalive: {tool} listing is indexed, last call {seen} "
+                f"— nothing to do ($0.00)")
+            return {"ran": True, "indexed": True, "settled": False,
+                    "reason": "already indexed"}
+        reason = f"last call {age:.0f}d ago, refreshed before the drop"
+        log(f"keepalive: {tool} listing is indexed but its last call was "
+            f"{age:.0f}d ago (limit {refresh_after_days:g}d) — refreshing it")
+    else:
+        reason = "listing was de-indexed"
+        log(f"keepalive: {tool} listing MISSING from Bazaar "
+            f"({len(indexed_urls(payload))} results for {query!r}) "
+            f"— refreshing it")
 
     cost = price if price is not None else (
         session.tool_cost_usd(tool) or _default_cost())
     if session.would_exceed(cost):
         log("keepalive: budget cap reached — listing left stale")
-        return {"ran": True, "indexed": False, "settled": False,
+        return {"ran": True, "indexed": indexed, "settled": False,
                 "reason": "budget cap reached"}
 
     try:
@@ -156,28 +219,29 @@ def keepalive(session, log, *, search=_search, query: str = PROBE_QUERY,
     except Exception as e:
         # Same lesson as 2026-08-07: a paid-call failure degrades, never kills.
         log(f"keepalive: settle failed ({type(e).__name__}: {e})")
-        return {"ran": True, "indexed": False, "settled": False,
+        return {"ran": True, "indexed": indexed, "settled": False,
                 "reason": f"settle failed: {type(e).__name__}"}
 
     tx = getattr(r, "tx", None)
     log(f"keepalive: settled {tool} to refresh the listing | tx {tx}")
-    return {"ran": True, "indexed": False, "settled": True, "tx": tx,
-            "reason": "listing was de-indexed"}
+    return {"ran": True, "indexed": indexed, "settled": True, "tx": tx,
+            "reason": reason}
 
 
-def keepalive_all(session, log, *, search=_search, enabled: bool = True) -> dict:
+def keepalive_all(session, log, *, search=_search, enabled: bool = True,
+                  now: _dt.datetime | None = None) -> dict:
     """Run the keepalive for session_create and every tool in TOOL_LISTINGS.
 
     Each listing is checked and settled on its own, so one flaky query or one
     failed settle never stops the rest. Returns {tool: result}.
     """
     out = {"session_create": keepalive(session, log, search=search,
-                                       enabled=enabled)}
+                                       enabled=enabled, now=now)}
     for tool, service_name, params in TOOL_LISTINGS:
         out[tool] = keepalive(
             session, log, search=search, query=service_name,
             resource_url=tool_resource_url(tool), enabled=enabled,
-            tool=tool, params=params)
+            tool=tool, params=params, now=now)
     return out
 
 

@@ -241,3 +241,88 @@ def test_service_names_match_the_gateway_listing():
     from gateway.routes.tools import _TOOL_BAZAAR
     for tool, name, _ in ka.TOOL_LISTINGS:
         assert name in repr(_TOOL_BAZAAR[tool]), tool
+
+
+# ── refresh before the drop (2026-12-06: sbtc_peg aged out after 30 days) ────
+
+import datetime as _dt
+
+NOW = _dt.datetime(2026, 12, 6, 13, 0, tzinfo=_dt.timezone.utc)
+
+
+def _aged(url, last_called, obj_shape=False):
+    row = {"resource": ({"url": url} if obj_shape else url)}
+    if last_called is not None:
+        row["lastCalledAt"] = last_called
+    return {"resources": [row]}
+
+
+@pytest.mark.parametrize("stamp", [
+    "2026-11-05T13:16:06.205Z", "2026-11-05T13:16:06.2Z", "2026-11-05T13:16:06Z"])
+def test_old_last_call_is_refreshed_while_still_indexed(stamp):
+    s = _Session()
+    out, log = _logs()
+    r = ka.keepalive(s, log, search=lambda q: _aged(SESSION_URL, stamp), now=NOW)
+    assert r["settled"] and r["indexed"] is True
+    assert "before the drop" in r["reason"]
+    assert s.chains == ["base"], "the refresh must settle on Base"
+
+
+def test_recent_last_call_costs_nothing():
+    s = _Session()
+    out, log = _logs()
+    r = ka.keepalive(
+        s, log, search=lambda q: _aged(SESSION_URL, "2026-11-28T03:30:58.2Z"),
+        now=NOW)
+    assert not r["settled"] and s.calls == []
+
+
+def test_exactly_at_the_limit_does_not_pay_yet():
+    s = _Session()
+    out, log = _logs()
+    r = ka.keepalive(
+        s, log, search=lambda q: _aged(SESSION_URL, "2026-11-11T13:00:00Z"),
+        now=NOW)
+    assert not r["settled"] and s.calls == []
+
+
+@pytest.mark.parametrize("stamp", [None, "", "not a date", 1796000000, "2026-13-45T99:00:00Z"])
+def test_unreadable_last_call_never_buys(stamp):
+    """Fail closed: no timestamp is not evidence that the listing is stale."""
+    s = _Session()
+    out, log = _logs()
+    r = ka.keepalive(s, log, search=lambda q: _aged(SESSION_URL, stamp), now=NOW)
+    assert not r["settled"] and s.calls == []
+
+
+def test_age_is_read_from_our_row_not_a_neighbour():
+    p = {"resources": [
+        {"resource": "https://other.example/x", "lastCalledAt": "2026-01-01T00:00:00Z"},
+        {"resource": SESSION_URL, "lastCalledAt": "2026-12-05T00:00:00Z"}]}
+    s = _Session()
+    out, log = _logs()
+    r = ka.keepalive(s, log, search=lambda q: p, now=NOW)
+    assert not r["settled"] and s.calls == []
+
+
+def test_stale_listing_respects_the_budget_cap():
+    s = _Session(over_cap=True)
+    out, log = _logs()
+    r = ka.keepalive(
+        s, log, search=lambda q: _aged(SESSION_URL, "2026-11-05T13:16:06Z"),
+        now=NOW)
+    assert not r["settled"] and s.calls == [] and r["indexed"] is True
+
+
+def test_keepalive_all_refreshes_only_the_stale_tool():
+    def search(q):
+        rows = [{"resource": SESSION_URL, "lastCalledAt": "2026-12-01T00:00:00Z"}]
+        for tool, _name, _params in ka.TOOL_LISTINGS:
+            stamp = "2026-11-08T00:00:00Z" if tool == "funding_spread" else "2026-12-01T00:00:00Z"
+            rows.append({"resource": ka.tool_resource_url(tool), "lastCalledAt": stamp})
+        return {"resources": rows}
+    s = _Session()
+    out, log = _logs()
+    r = ka.keepalive_all(s, log, search=search, now=NOW)
+    assert [c[0] for c in s.calls] == ["funding_spread"]
+    assert r["funding_spread"]["settled"] and not r["sbtc_peg"]["settled"]
