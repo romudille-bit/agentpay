@@ -79,8 +79,6 @@ _RULES: dict[str, dict[str, str]] = {
     "wallet_balance":    {"address": "wallet", "chain": "word"},
     "token_market_data": {"token_a": "symbol", "token_b": "symbol"},
     "dex_liquidity":     {"token_a": "symbol", "token_b": "symbol"},
-    "dune_query":        {"query_id": "integer", "limit": "integer",
-                          "query_parameters": "object"},
     "fear_greed_index":  {"limit": "integer"},
     "crypto_news":       {"currencies": "symbols", "filter": "word"},
     "defi_tvl":          {"protocol": "slug"},

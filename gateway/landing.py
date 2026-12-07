@@ -23,7 +23,7 @@ _LANDING_TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="talentapp:project_verification" content="66b96b96aeaf7290a818df11aeb312fcb16df2354b18a06a97ead06556829383a1e1831fc259cc5e6b34a8a83c6af2a13f3bae5035d1a2b6822769fc4cb90989">
 <title>AgentPay — the economic intelligence layer for AI agents</title>
-<meta name="description" content="AgentPay is the trust layer for AI agents that pay per call: verified delivery before the payment, a capped session during it, and a receipt the agent holds after. 22 x402 tools, 17 free. USDC on Base or Stellar, sBTC on Stacks.">
+<meta name="description" content="AgentPay is the trust layer for AI agents that pay per call: verified delivery before the payment, a capped session during it, and a receipt the agent holds after. 21 x402 tools, 16 free. USDC on Base or Stellar, sBTC on Stacks.">
 <meta property="og:title" content="AgentPay — economic intelligence for MCP servers and AI agents">
 <meta property="og:description" content="Agents spend money. Most don't know how much until the session ends. AgentPay gives agents the ability to reason about cost while they work, not after.">
 <meta property="og:url" content="GATEWAY_URL_PLACEHOLDER">
@@ -35,7 +35,7 @@ _LANDING_TEMPLATE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="GATEWAY_URL_PLACEHOLDER/og.png">
 <meta name="twitter:title" content="AgentPay — economic intelligence for MCP servers and AI agents">
-<meta name="twitter:description" content="Verified delivery, capped sessions, on-chain receipts. 22 x402 tools, 17 free, payable by any standard x402 client on Base or Stellar. Public delivery scores for the whole x402 market.">
+<meta name="twitter:description" content="Verified delivery, capped sessions, on-chain receipts. 21 x402 tools, 16 free, payable by any standard x402 client on Base or Stellar. Public delivery scores for the whole x402 market.">
 <link rel="canonical" href="GATEWAY_URL_PLACEHOLDER">
 <script type="application/ld+json">
 {
@@ -47,7 +47,7 @@ _LANDING_TEMPLATE = """<!DOCTYPE html>
   "operatingSystem": "Web",
   "description": "The trust layer for AI agents that pay per call: an x402 gateway with public delivery scores for the x402 marketplace, pre-flight plan pricing, capped sessions and on-chain receipts. USDC on Base or Stellar (standard x402, any client), sBTC or STX on Stacks (any Stacks x402 client).",
   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD",
-             "description": "17 free tools; paid tools from $0.01 USDC per call"},
+             "description": "16 free tools; paid tools from $0.01 USDC per call"},
   "sameAs": [
     "https://github.com/romudille-bit/agentpay",
     "https://www.npmjs.com/package/@romudille/agentpay-mcp",
@@ -267,7 +267,7 @@ footer ul { list-style: none; padding: 0; margin: 0; display: flex; gap: 1.25rem
   <p class="hero-hook">Most agent-payment tools are a wallet — they move money. AgentPay is the layer that decides whether to spend it at all.</p>
   <h1>AgentPay is the economic intelligence layer for MCP servers and AI agents.</h1>
   <p class="subtitle">Agents spend money. Most don't know how much, or why, until the session ends. AgentPay gives agents the ability to reason about cost while they work — not after.</p>
-  <a href="#snippet" class="cta">Start free — 17 tools, zero cost →</a>
+  <a href="#snippet" class="cta">Start free — 16 tools, zero cost →</a>
   <a href="#tools" class="cta secondary">Browse the tools</a>
   <div class="value-props">
     <div class="value-prop">
@@ -299,7 +299,7 @@ footer ul { list-style: none; padding: 0; margin: 0; display: flex; gap: 1.25rem
 </section>
 
 <section id="snippet" class="snippet">
-  <h2>3 lines. 17 free tools. Zero setup.</h2>
+  <h2>3 lines. 16 free tools. Zero setup.</h2>
 <pre><code># pip install agentpay-x402
 
 from agentpay import quickstart
@@ -307,11 +307,11 @@ from agentpay import quickstart
 s = quickstart(max_spend="0.10")          # registers + mints a wallet, no funding, no human
 print(s.call("token_price", {"symbol": "ETH"}).data["price_usd"])
 print(s.spending_summary())               # receipt: every call, cost, tx, chain</code></pre>
-  <p class="snippet-note">17 tools are free — no USDC, no wallet setup. Every call gets a session receipt (tool, cost, timestamp). Works with LangChain, CrewAI, AutoGen, or plain Python.</p>
+  <p class="snippet-note">16 tools are free — no USDC, no wallet setup. Every call gets a session receipt (tool, cost, timestamp). Works with LangChain, CrewAI, AutoGen, or plain Python.</p>
 </section>
 
 <section id="tools" class="tools">
-  <h2>22 tools — 17 free</h2>
+  <h2>21 tools — 16 free</h2>
   <ul class="tools-list">
 TOOLS_ROWS_PLACEHOLDER
   </ul>
@@ -328,7 +328,7 @@ TOOLS_ROWS_PLACEHOLDER
     <div class="how-step">
       <span class="num">02</span>
       <h3>Free tools return 200 directly</h3>
-      <p>17 tools return data immediately — no payment, no wallet required. Session receipt included on every call.</p>
+      <p>16 tools return data immediately — no payment, no wallet required. Session receipt included on every call.</p>
     </div>
     <div class="how-step">
       <span class="num">03</span>

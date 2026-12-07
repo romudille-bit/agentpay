@@ -6,7 +6,7 @@ budget cap enforced at the payment layer, cost awareness before every call, and 
 verifiable receipt after.
 
 Self-contained Node MCP server (Node ≥ 18). No Python, no repo, no wallet, no API keys.
-17 free tools work out of the box, plus **`verified_route`** — a keyless buyer-side *trust
+16 free tools work out of the box, plus **`verified_route`** — a keyless buyer-side *trust
 preview* that vets the x402 marketplace (sweep → drop stubs & sybil factories → rank by real
 unique-payer usage) and names the real, used provider for your need. It withholds the
 ready-to-pay payload by design; the full multi-query sweep + ready-to-pay challenge come from
@@ -40,7 +40,7 @@ Gateway: `https://agentpay.tools`
 ## Remote MCP (claude.ai, ChatGPT, Perplexity, Grok)
 
 No install: add `https://agentpay.tools/mcp` as a custom connector (Streamable HTTP, no auth). It
-serves the keyless set — 17 free tools, `verified_route_preview` and `estimate_plan`. The
+serves the keyless set — 16 free tools, `verified_route_preview` and `estimate_plan`. The
 $0.01 tools (`pre_trade_check`, `funding_spread`, `sbtc_peg`, `verified_route`, `session_create`) answer an unpaid call with
 the x402 PaymentRequired, which a wallet-carrying MCP client pays in-band; without one, use the
 local server with a wallet (below) or the SDK. Per-harness steps:
@@ -67,10 +67,10 @@ Or add to your MCP client (Claude Desktop, Cursor, Claude Code, Codex, Gemini CL
 }
 ```
 
-Keyless by default — an ephemeral identity runs the x402 free-flow for all 17 free tools.
+Keyless by default — an ephemeral identity runs the x402 free-flow for all 16 free tools.
 No wallet or funding needed to start.
 
-## Tools (17 free + paid)
+## Tools (16 free + paid)
 
 All data tools are **free**. Paid tools ($0.01) need wallet mode (`AGENTPAY_BASE_KEY`) —
 or the `agentpay-x402` Python SDK.
@@ -93,7 +93,6 @@ or the `agentpay-x402` Python SDK.
 | `crypto_news` | Free | Crypto news feed |
 | `funding_rates` | Free | Perp funding rates |
 | `yield_scanner` | Free | DeFi yield opportunities |
-| `dune_query` | Free | Run a Dune query |
 | `session_create` | $0.01 | Open a metered, budget-capped spending session |
 | `pre_trade_check` | $0.01 | Composite pre-trade verdict: orderbook + funding + OI + security (Bitflow venue for Stacks tokens) |
 | `funding_spread` | $0.01 | Cross-venue perp funding spread: nine venues normalised to 8h, cheapest/dearest, 7-day percentile, carry at your size |

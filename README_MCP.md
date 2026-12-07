@@ -1,6 +1,6 @@
 # AgentPay MCP Server
 
-**The economic intelligence layer for AI agents.** 22 tools (17 free, 5 paid at $0.01: session_create, pre_trade_check, funding_spread, sbtc_peg, verified_route). No API keys, no wallet, no setup. The Node MCP mints a per-install wallet identity on first run (spending OFF unless `AGENTPAY_ENABLE_PAID=1`) and exposes a free `verified_route` trust preview + `estimate_plan`.
+**The economic intelligence layer for AI agents.** 21 tools (16 free, 5 paid at $0.01: session_create, pre_trade_check, funding_spread, sbtc_peg, verified_route). No API keys, no wallet, no setup. The Node MCP mints a per-install wallet identity on first run (spending OFF unless `AGENTPAY_ENABLE_PAID=1`) and exposes a free `verified_route` trust preview + `estimate_plan`.
 
 Agents call tools within a hard budget cap, pay USDC on-chain only when tools cost money, and get a full session receipt — every call, every cost, every decision.
 
@@ -33,7 +33,7 @@ Every call is session-tracked. The cap is enforced **before** any payment is sig
 ## Remote MCP (claude.ai, ChatGPT, Perplexity, Grok)
 
 No install: add `https://agentpay.tools/mcp` as a custom connector (Streamable HTTP, no auth). It
-serves the keyless set — 17 free tools, `verified_route_preview` and `estimate_plan`. The
+serves the keyless set — 16 free tools, `verified_route_preview` and `estimate_plan`. The
 $0.01 tools (`pre_trade_check`, `funding_spread`, `sbtc_peg`, `verified_route`, `session_create`) answer an unpaid call with
 the x402 PaymentRequired, which a wallet-carrying MCP client pays in-band; without one, use the
 local server with a wallet (below) or the SDK. Per-harness steps:
@@ -90,7 +90,6 @@ Restart Claude Desktop. Try asking:
 | `funding_rates` | Free | Perp funding rates across Binance, Bybit, and OKX |
 | `crypto_news` | Free | Latest crypto headlines from Cointelegraph and Decrypt, filtered by token |
 | `yield_scanner` | Free | Best DeFi yield opportunities for a token across protocols |
-| `dune_query` | Free | Run any Dune Analytics query by ID |
 | `session_create` | $0.01 | Open a budget-capped agent session with a hard spend cap |
 | `pre_trade_check` | $0.01 | One-call trade verdict: slippage at size + funding carry + OI crowding + security (Bitflow venue for Stacks tokens) |
 | `funding_spread` | $0.01 | Cross-venue perp funding spread: nine venues normalised to 8h, cheapest/dearest, 7-day percentile, carry at your size |

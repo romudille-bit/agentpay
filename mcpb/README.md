@@ -14,7 +14,7 @@ The source of truth for the server is `../npm/bin/agentpay-mcp.js`; `build.sh` c
 ## What's inside
 
 - `manifest.json` — MCPB manifest (manifest_version 0.2): server config, tool metadata, `privacy_policies` (https://agentpay.tools/privacy), platform/runtime compatibility.
-- `server/index.js` — the Node stdio MCP server (17 free tools + `verified_route` thin preview + `route` + `estimate_plan`; tools carry directory-ready annotations).
+- `server/index.js` — the Node stdio MCP server (16 free tools + `verified_route` thin preview + `route` + `estimate_plan`; tools carry directory-ready annotations).
 
 ## Submit
 

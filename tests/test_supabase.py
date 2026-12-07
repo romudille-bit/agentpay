@@ -1394,8 +1394,8 @@ class TestHydrationEndpointFallback:
              "description": "old copy",
              "parameters": {"type": "object", "required": ["token"], "properties": {
                  "token": {"type": "string"}, "chain": {"type": "string", "default": ""}}}},
-            {"name": "dune_query", "endpoint": "", "price_usdc": "0", "active": True,
-             "parameters": {"type": "object", "properties": {"query_id": {"type": "integer"}}}},
+            {"name": "token_security", "endpoint": "", "price_usdc": "0", "active": True,
+             "parameters": {"type": "object", "properties": {"contract_address": {"type": "string"}}}},
         ]
         try:
             with respx.mock:
@@ -1406,7 +1406,7 @@ class TestHydrationEndpointFallback:
             assert ys.parameters["properties"]["chain"]["description"]
             assert ys.parameters["properties"]["min_tvl"]["description"]
             assert ys.avoid_when == _SEED["yield_scanner"].avoid_when != ""
-            assert "fast_only" in get_tool("dune_query").parameters["properties"]
+            assert "chain" in get_tool("token_security").parameters["properties"]
         finally:
             reload_tools(snapshot)
 

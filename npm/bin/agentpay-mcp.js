@@ -2,7 +2,7 @@
 /**
  * agentpay-mcp.js — AgentPay MCP Server (Node-native, self-contained)
  *
- * Exposes AgentPay's 17 free tools as MCP tools via stdio transport,
+ * Exposes AgentPay's 16 free tools as MCP tools via stdio transport,
  * plus `verified_route` / `route` for buyer-side x402 marketplace routing.
  * No Python, no repo checkout — runs anywhere with Node ≥ 18.
  *
@@ -1195,7 +1195,7 @@ const ESTIMATE_PLAN_TOOL_DEF = {
     properties: {
       steps: {
         type: 'array',
-        description: 'Tool names to price, in order, e.g. ["token_price", "dune_query", "session_create"]',
+        description: 'Tool names to price, in order, e.g. ["token_price", "funding_rates", "session_create"]',
         items: { type: 'string' },
       },
       budget: {

@@ -13,7 +13,7 @@ the spend. Peer-to-peer (AgentPay never holds funds), multi-chain (USDC on Base 
 Then `/reload-plugins`. No keys or accounts needed to route.
 
 ## What you get
-- **17 free crypto/data tools via MCP** — token prices, gas, DeFi TVL, whale activity, news,
+- **16 free crypto/data tools via MCP** — token prices, gas, DeFi TVL, whale activity, news,
   yield scanner, and more. Zero setup: no wallet, no keys, no USDC. Wired automatically via
   `.mcp.json` (`npx @romudille/agentpay-mcp`, pure Node, no Python).
 - **`agentpay-route` skill + bundled router** (`agentpay-route "<need>" --budget <usdc>`):

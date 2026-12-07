@@ -28,7 +28,7 @@ The developer sees all of it: spending patterns per agent, anomaly flags when so
 
 The result is an agent that doesn't just have a budget. It knows how to use one.
 
-**Start free:** 22 tools (17 free), no USDC needed, no wallet setup required.  
+**Start free:** 21 tools (16 free), no USDC needed, no wallet setup required.  
 **Live gateway:** `https://agentpay.tools`  
 **Settles in:** USDC on Base and Stellar, **sBTC on Stacks mainnet** ([walkthrough](docs/stacks-walkthrough.md))
 
@@ -46,7 +46,7 @@ pip install "agentpay-x402[stacks]"  # same as core, spelled out — pay in sBTC
 
 ## Quickstart — 3 lines, zero setup
 
-17 free tools. No USDC, no wallet, no API keys, no human. `quickstart()` registers
+16 free tools. No USDC, no wallet, no API keys, no human. `quickstart()` registers
 an agent, mints a wallet, and returns a ready, budget-capped session.
 
 ```python
@@ -90,7 +90,6 @@ Every call is session-tracked — you get a receipt showing every tool called, e
 | `funding_rates` | `asset` (optional) | funding_rate_pct, annualized_rate_pct, sentiment per exchange |
 | `crypto_news` | `currencies` (e.g. "ETH,BTC") | headlines[] with title, url, source, published_at, summary |
 | `yield_scanner` | `token`, `chain` (optional), `min_tvl` | top 10 pools by APY with protocol, tvl_usd, risk_level |
-| `dune_query` | `query_id`, `limit`, `fast_only` | rows[], columns[], row_count from Dune Analytics |
 | `session_create` | `agent_address`, `max_spend`, `label` | session_id, budget config, gateway_url, receipt — **$0.01** |
 | `pre_trade_check` | `symbol`, `size_usd`, `side`, `venue?`, `token_address?` | one-call trade verdict (ok/caution/avoid): slippage at YOUR size, side-aware funding carry, OI crowding, optional security; Stacks tokens add the Bitflow venue (price impact at size, route, pool TVL) — **$0.01** |
 | `funding_spread` | `symbol`, `notional_usd?` | cross-venue perp funding divergence: nine venues normalised to 8h, spread (cheapest/dearest), 7-day percentile, carry estimate net of taker fees — **$0.01** |
@@ -116,8 +115,8 @@ with quickstart(max_spend=0.10) as session:
     plan["total_usdc"], plan["fits_budget"]   # per-step costs + cheaper alternatives inside
 
     # Reason about cost before committing (use the *_usd Decimals for comparisons)
-    if session.would_exceed(session.tool_cost_usd("dune_query")):
-        alt = session.suggest_cheaper("dune_query")   # {"name": ..., "price": ...}
+    if session.would_exceed(session.tool_cost_usd("pre_trade_check")):
+        alt = session.suggest_cheaper("pre_trade_check")   # {"name": ..., "price": ...}
 
     # Call a tool — budget enforced before any payment is signed
     r = session.call("token_price", {"symbol": "ETH"})
@@ -152,7 +151,7 @@ with Session(wallet,
              gateway_url="https://agentpay.tools",
              max_spend=0.10,
              allowed_tools=["token_price", "gas_tracker", "web_search"],
-             max_per_tool={"dune_query": 0.02},
+             max_per_tool={"pre_trade_check": 0.02},
              rate_limit=10,                # max 10 calls/min
              prefer_chain="base",          # Base is the default; "stellar" or "stacks" to override
              allowed_recipients=["0x…", "SP…"],   # only these payees may be paid (any rail)
@@ -219,7 +218,7 @@ runtime. Pair with the MCP below for keyless routing out of the box; add
 ```
 
 Installs the **`agentpay-route`** skill — your agent finds, judges, and pays for the best paid
-x402 tool within a budget — plus the 17 free tools. No keys needed to route.
+x402 tool within a budget — plus the 16 free tools. No keys needed to route.
 
 ### MCP server (any runtime)
 
@@ -240,7 +239,7 @@ npx -y @romudille/agentpay-mcp
 }
 ```
 
-Exposes the 17 free tools **plus** `verified_route` (buyer-side trust oracle —
+Exposes the 16 free tools **plus** `verified_route` (buyer-side trust oracle —
 free preview keyless, full paid payload in wallet mode), `route` (legacy alias)
 and `estimate_plan` (price a multi-tool plan before spending). Listed on
 [Glama](https://glama.ai/mcp/servers/romudille-bit/agentpay).
@@ -303,7 +302,7 @@ estimate at your size net of taker fees (see
 [`docs/funding-spread.md`](docs/funding-spread.md)). `sbtc_peg` is the sBTC peg
 as a feed: supply vs cap, 24h/7d peg-in and peg-out flows, in-flight and failed
 bridge requests, the signer set and the rolling withdrawal headroom — Stacks-native
-data no EVM source has (see [`docs/sbtc-peg.md`](docs/sbtc-peg.md)). All 17 data
+data no EVM source has (see [`docs/sbtc-peg.md`](docs/sbtc-peg.md)). All 16 data
 tools remain free.
 
 Price any plan before spending a cent (free, no wallet): `POST /v1/plan/estimate`,
@@ -364,7 +363,7 @@ agent (Python SDK)
     ▼
 gateway (FastAPI on Railway)
     │
-    ├── registry/registry.py   — 22-tool catalog (17 free; session_create, pre_trade_check, funding_spread, sbtc_peg, verified_route — $0.01 each)
+    ├── registry/registry.py   — 21-tool catalog (16 free; session_create, pre_trade_check, funding_spread, sbtc_peg, verified_route — $0.01 each)
     ├── gateway/routes/plan.py — POST /v1/plan/estimate (free pre-flight plan pricing)
     ├── gateway/radar.py       — Arbitrum x402 Radar discovery + settlement verify (see RADAR.md)
     ├── gateway/stellar.py     — Stellar payment verification via Horizon
@@ -378,7 +377,6 @@ gateway (FastAPI on Railway)
             ├── DeFiLlama         defi_tvl, yield_scanner
             ├── alternative.me    fear_greed_index
             ├── Cointelegraph, Decrypt  crypto_news
-            ├── Dune Analytics    dune_query
             ├── GoPlus            token_security
             └── Binance+Bybit+OKX funding_rates, open_interest, orderbook_depth
 ```

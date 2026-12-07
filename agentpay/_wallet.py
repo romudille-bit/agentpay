@@ -1472,7 +1472,7 @@ class Session:
         or tool_cost_usd(); do not compare the '$' strings directly.
 
         Example (correct):
-            if session.would_exceed(session.tool_cost_usd('dune_query')):
+            if session.would_exceed(session.tool_cost_usd('pre_trade_check')):
                 result = session.call('token_price', {...})  # cheaper alternative
         """
         info = self._fetch_tool_info(tool_name)
@@ -1498,7 +1498,7 @@ class Session:
         Returns a dict with 'name' and 'price', or None if no alternative exists.
 
         Example:
-            alt = session.suggest_cheaper('dune_query')
+            alt = session.suggest_cheaper('pre_trade_check')
             if alt:
                 result = session.call(alt['name'], params)
         """
@@ -1519,7 +1519,7 @@ class Session:
         plan fit what I have left?".
 
         Example:
-            plan = s.estimate_plan(["token_price", "dune_query", "session_create"])
+            plan = s.estimate_plan(["token_price", "funding_rates", "session_create"])
             if plan["fits_budget"]:
                 for step in plan["steps"]:
                     s.call(step["tool"], {...})

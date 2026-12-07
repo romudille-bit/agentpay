@@ -6,7 +6,7 @@ just calls tools in order (a wallet that moves money). The other is an AgentPay
 agent that prices its plan first, routes around the step it can't afford, and ends
 with a verifiable receipt (the layer that decides whether to spend).
 
-Runs end-to-end with no funding: the 17 data tools are free, and the one premium
+Runs end-to-end with no funding: the 16 data tools are free, and the one premium
 step is blocked client-side by the budget cap before any money moves — so you see
 the divergence without a funded wallet.
 

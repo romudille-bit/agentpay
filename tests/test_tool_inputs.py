@@ -37,8 +37,6 @@ class TestRules:
         ("wallet_balance", {"address": "GB7THTEVT2T7CZQ5TFUOIQSI32XCJ7BHWS35OBTAI2V4FNL7BXZZ2GM2"}),
         ("wallet_balance", {"address": "0xE8B25A72dD6aeF69515452a61AD231C7DF2843b7",
                             "chain": "ethereum"}),
-        ("dune_query", {"query_id": 3238025, "limit": 10, "query_parameters": {"d": "7"}}),
-        ("dune_query", {"query_id": "3238025"}),
         ("crypto_news", {"currencies": "BTC, ETH", "filter": "hot"}),
         ("defi_tvl", {"protocol": "Uniswap V3"}),
         ("yield_scanner", {"token": "stETH", "chain": "Arbitrum", "min_tvl": 5e6}),
@@ -56,7 +54,7 @@ class TestRules:
 
     @pytest.mark.parametrize("value", FUZZ)
     @pytest.mark.parametrize("tool,name", [
-        ("token_price", "symbol"), ("dune_query", "query_id"),
+        ("token_price", "symbol"), ("session_create", "ttl_seconds"),
         ("wallet_balance", "address"), ("token_security", "contract_address"),
         ("yield_scanner", "token"), ("funding_rates", "asset"),
         ("whale_activity", "min_usd"), ("pre_trade_check", "token_address"),
@@ -71,7 +69,7 @@ class TestRules:
         assert not tool_inputs.invalid("wallet_balance", {"address": evm, "chain": "Ethereum"})
 
     def test_the_refusal_does_not_echo_the_value(self):
-        r = tool_inputs.refusal("dune_query", {"query_id": "1/../../user"})
+        r = tool_inputs.refusal("session_create", {"ttl_seconds": "1/../../user"})
         body = json.loads(r.body)
         assert r.status_code == 400 and body["error"] == "invalid_parameters"
         assert body["charged"] is False and body["payment_status"] == "rejected"
@@ -89,18 +87,17 @@ def no_tool_run(monkeypatch):
 
 class TestCallRoute:
     def test_unpaid_call_still_gets_the_402(self, client, no_tool_run):
-        r = client.post("/tools/dune_query/call", json={"query_id": "http://x"})
+        r = client.post("/tools/wallet_balance/call", json={"address": "http://x"})
         assert r.status_code == 402
 
     @respx.mock
-    def test_dune_query_with_a_url_is_400_and_dune_is_never_called(self, client):
-        dune = respx.route(host="api.dune.com").mock(return_value=httpx.Response(200, json={}))
-        r = client.post("/tools/dune_query/call", headers=FREE_PROOF,
-                        json={"query_id": "https://ls-oob-11:9100/x"})
+    def test_a_url_as_an_address_is_400_and_no_upstream_is_called(self, client):
+        upstream = respx.route().mock(return_value=httpx.Response(200, json={}))
+        r = client.post("/tools/wallet_balance/call", headers=FREE_PROOF,
+                        json={"address": "https://ls-oob-11:9100/x"})
         assert r.status_code == 400, r.text
-        assert r.json()["invalid"][0]["parameter"] == "query_id"
-        assert r.json()["reason"] == "invalid parameters: query_id must be a non-negative integer"
-        assert not dune.called
+        assert r.json()["invalid"][0]["parameter"] == "address"
+        assert not upstream.called
 
     def test_free_proof_in_the_classic_header_is_refused_too(self, client, no_tool_run):
         r = client.post("/tools/token_price/call", json={"symbol": "$(sleep 5)"},
@@ -157,15 +154,6 @@ class TestRuntime:
             text = tools_runtime._safe_error(e)
         assert text.startswith("tool failed (ValueError") and "SECRET" not in text
 
-    @pytest.mark.asyncio
-    @respx.mock
-    async def test_dune_execute_failure_does_not_return_the_body(self, monkeypatch):
-        monkeypatch.setattr(tools_runtime.settings, "DUNE_API_KEY", "k")
-        respx.get(url__regex=r".*/query/7/results.*").mock(return_value=httpx.Response(404))
-        respx.post(url__regex=r".*/query/7/execute").mock(
-            return_value=httpx.Response(402, text="upstream body with detail"))
-        out = await tools_runtime.real_tool_response("dune_query", {"query_id": 7})
-        assert out == {"error": "Dune execute failed (http 402)"}
 
 
 class _Req:
