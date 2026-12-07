@@ -1,8 +1,8 @@
 {
   "name": "@romudille/agentpay-mcp",
-  "version": "2.9.3",
+  "version": "2.9.4",
   "mcpName": "io.github.romudille-bit/agentpay",
-  "description": "AgentPay — the economic-intelligence layer for AI agents: budget-capped tool calls with verifiable receipts, plus verified_route buyer-side x402 trust routing. 16 tools free to start, no keys; set AGENTPAY_BASE_KEY to settle paid tools in-place (gasless EIP-3009 on Base) under an AGENTPAY_MAX_SPEND cap.",
+  "description": "AgentPay — trust routing and spend caps for AI agents that pay x402 APIs: verified_route vets a provider before payment, and every paid call is capped and returns a receipt. 16 tools free to start, no keys. Paid tools settle in USDC on Base or sBTC on Stacks under an AGENTPAY_MAX_SPEND cap.",
   "type": "module",
   "bin": {
     "agentpay-mcp": "bin/agentpay-mcp.js"
@@ -31,7 +31,11 @@
     "agent-commerce",
     "base",
     "stellar",
-    "usdc"
+    "usdc",
+    "stacks",
+    "sbtc",
+    "verified-route",
+    "trust"
   ],
   "author": "romudille",
   "license": "MIT",
