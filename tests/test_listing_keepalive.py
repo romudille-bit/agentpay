@@ -253,7 +253,7 @@ NOW = _dt.datetime(2026, 12, 6, 13, 0, tzinfo=_dt.timezone.utc)
 def _aged(url, last_called, obj_shape=False):
     row = {"resource": ({"url": url} if obj_shape else url)}
     if last_called is not None:
-        row["lastCalledAt"] = last_called
+        row["quality"] = {"lastCalledAt": last_called, "l30DaysTotalCalls": 1}
     return {"resources": [row]}
 
 
@@ -326,3 +326,22 @@ def test_keepalive_all_refreshes_only_the_stale_tool():
     r = ka.keepalive_all(s, log, search=search, now=NOW)
     assert [c[0] for c in s.calls] == ["funding_spread"]
     assert r["funding_spread"]["settled"] and not r["sbtc_peg"]["settled"]
+
+
+
+def test_timestamp_is_read_where_bazaar_actually_puts_it():
+    """The real row shape, copied from the live API on 2026-12-07: the stamp
+    sits in quality.lastCalledAt, with lastUpdated beside it at row level."""
+    row = {"resource": SESSION_URL, "serviceName": "AgentPay Spend Cap & Receipts",
+           "lastUpdated": "2026-11-05T13:16:06.342Z",
+           "quality": {"l30DaysTotalCalls": 1, "lastCalledAt": "2026-11-05T13:16:06Z"}}
+    assert ka.days_since_last_call({"resources": [row]}, now=NOW) > 30
+    s = _Session()
+    out, log = _logs()
+    r = ka.keepalive(s, log, search=lambda q: {"resources": [row]}, now=NOW)
+    assert r["settled"] and s.chains == ["base"]
+
+
+def test_last_updated_is_the_fallback_when_quality_is_absent():
+    row = {"resource": SESSION_URL, "lastUpdated": "2026-11-05T13:16:06.342Z"}
+    assert ka.days_since_last_call({"resources": [row]}, now=NOW) > 30
