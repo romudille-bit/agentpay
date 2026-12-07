@@ -23,7 +23,7 @@ the in-memory structures that remain primary for them.
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
@@ -1669,6 +1669,46 @@ async def upsert_provider_depth(rows: list[dict]) -> int:
     except Exception as e:
         logger.error(f"upsert_provider_depth failure: {e}")
         return 0
+
+
+async def insert_route_picks(rows: list[dict]) -> bool:
+    """INSERT held verified_route picks. False on error or a missing table."""
+    if not rows or not sb_enabled():
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=_WRITE_TIMEOUT) as client:
+            resp = await client.post(f"{settings.SUPABASE_URL}/rest/v1/route_picks",
+                                     headers=sb_headers(), json=rows)
+        if resp.status_code not in (200, 201, 204):
+            logger.error(f"insert_route_picks error: HTTP {resp.status_code}")
+            return False
+        return True
+    except Exception as e:
+        logger.error(f"insert_route_picks failure: {e}")
+        return False
+
+
+async def fetch_route_picks(days: int = 7, limit: int = 500) -> list[dict]:
+    """Picks stored in the last `days`, newest first. [] on error or a missing table."""
+    if not sb_enabled():
+        return []
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    try:
+        async with httpx.AsyncClient(timeout=_READ_TIMEOUT) as client:
+            resp = await client.get(
+                f"{settings.SUPABASE_URL}/rest/v1/route_picks",
+                headers={**sb_headers(), "Accept": "application/json"},
+                params={"select": "created_at,need,url,pick", "created_at": f"gte.{since}",
+                        "order": "created_at.desc", "limit": str(limit)},
+            )
+        if resp.status_code != 200:
+            if resp.status_code != 404:
+                logger.error(f"fetch_route_picks error: HTTP {resp.status_code}")
+            return []
+        return [r for r in resp.json() if isinstance(r, dict)]
+    except Exception as e:
+        logger.error(f"fetch_route_picks failure: {e}")
+        return []
 
 
 async def fetch_provider_map(limit: int = 5000) -> dict[tuple[str, str], dict]:

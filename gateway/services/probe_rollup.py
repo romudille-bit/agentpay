@@ -170,3 +170,8 @@ async def flush_loop() -> None:
             await provider_map.flush()
         except Exception as e:  # pragma: no cover
             logger.error(f"provider_map flush error: {e}")
+        try:
+            from gateway.services import route_picks
+            await route_picks.flush()
+        except Exception as e:  # pragma: no cover
+            logger.error(f"route_picks flush error: {e}")

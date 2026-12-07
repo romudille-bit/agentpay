@@ -1,0 +1,138 @@
+{
+ "runs": [
+  {
+   "started": "2026-12-02T13:04:18.735439+00:00",
+   "ended": "2026-12-02T13:04:55.05974+00:00",
+   "free_count": 3,
+   "paid_count": 1,
+   "spent_usdc": "0.01",
+   "cap_usdc": "0.25",
+   "reasoning": {
+    "run_at": "2026-12-02T13:04:12.465112+00:00",
+    "kind": "vetting",
+    "findings": {
+     "vetting": {
+      "need": "crypto news headlines",
+      "verdict": "pick",
+      "recommendation": {
+       "name": "ApiToll Crypto News",
+       "url": "https://news.apitoll.cloud/v1/cointelegraph/news",
+       "pay_to": "0xcc69d619e6053f88a4845066518f465bd06fc96c",
+       "network": "eip155:8453",
+       "price_usd": "0.001",
+       "input_spec": {
+        "type": "http",
+        "method": "GET",
+        "queryParams": {
+         "lang": "en",
+         "limit": 10,
+         "views": true,
+         "search": "bitcoin",
+         "full_text": true
+        }
+       },
+       "output_keys": [
+        "articles",
+        "count",
+        "lang",
+        "query",
+        "source"
+       ],
+       "ready_to_pay": {
+        "url": "https://news.apitoll.cloud/v1/cointelegraph/news",
+        "accepts": {
+         "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+         "extra": {
+          "name": "USD Coin",
+          "version": "2"
+         },
+         "payTo": "0xcc69d619E6053F88A4845066518f465bD06Fc96c",
+         "amount": "1000",
+         "scheme": "exact",
+         "network": "eip155:8453",
+         "maxTimeoutSeconds": 300
+        },
+        "network": "eip155:8453",
+        "price_usd": "0.001",
+        "input_spec": {
+         "type": "http",
+         "method": "GET",
+         "queryParams": {
+          "lang": "en",
+          "limit": 10,
+          "views": true,
+          "search": "bitcoin",
+          "full_text": true
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "started": "2026-07-20T13:01:16.457742+00:00",
+   "ended": "2026-07-20T13:01:35.427086+00:00",
+   "free_count": 3,
+   "paid_count": 1,
+   "spent_usdc": "0.01",
+   "cap_usdc": "0.25",
+   "reasoning": {
+    "run_at": "2026-07-20T13:01:15.096762+00:00",
+    "kind": "vetting",
+    "findings": {
+     "vetting": {
+      "need": "dex pair liquidity",
+      "verdict": null,
+      "recommendation": {
+       "name": "TickersFeed",
+       "url": "https://api.tickersfeed.net/defi/yields",
+       "pay_to": "0xe82ebef57fa5af958b8ecb6843d4327d314f59e3",
+       "network": "eip155:8453",
+       "price_usd": "0.001",
+       "ready_to_pay": {
+        "url": "https://api.tickersfeed.net/defi/yields",
+        "accepts": {
+         "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+         "extra": {
+          "name": "USD Coin",
+          "version": "2"
+         },
+         "payTo": "0xE82EBef57Fa5aF958B8ECB6843D4327d314F59E3",
+         "amount": "1000",
+         "scheme": "exact",
+         "network": "eip155:8453",
+         "maxTimeoutSeconds": 300
+        },
+        "network": "eip155:8453",
+        "price_usd": "0.001"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "started": "2026-12-07T08:09:02.158049+00:00",
+   "ended": "2026-12-07T08:11:26.587029+00:00",
+   "free_count": 0,
+   "paid_count": 5,
+   "spent_usdc": "0.05",
+   "cap_usdc": "0.25"
+  },
+  {
+   "started": "2026-12-07T05:27:20.535663+00:00",
+   "ended": "2026-12-07T05:27:20.535663+00:00",
+   "free_count": 0,
+   "paid_count": 12,
+   "spent_usdc": "0.08",
+   "cap_usdc": "0.50",
+   "reasoning": {
+    "run_at": null,
+    "kind": "probe_sweep",
+    "findings": {}
+   }
+  }
+ ]
+}

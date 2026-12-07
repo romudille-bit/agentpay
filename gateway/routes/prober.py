@@ -524,6 +524,36 @@ ready-to-pay recommendation — one call instead of a score-then-choose pipeline
                     headers={"Cache-Control": "public, max-age=300"})
 
 
+def _require_secret(given: str | None) -> None:
+    """404 when ingest is not configured, 401 on a wrong or missing secret."""
+    secret = settings.FLAGSHIP_INGEST_SECRET
+    if not secret:
+        raise HTTPException(status_code=404, detail="Not found")
+    # compare_digest on str raises TypeError on any non-ASCII character, and
+    # header values are latin-1 decoded — so a garbage byte in the header would
+    # answer 500 instead of 401. Compare bytes, and treat any failure as no.
+    authorized = False
+    try:
+        authorized = bool(given) and hmac.compare_digest(
+            given.encode("utf-8", "ignore"), secret.encode("utf-8"),
+        )
+    except Exception:
+        authorized = False
+    if not authorized:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@router.get("/v1/prober/picks")
+@limiter.limit("10/minute")
+async def prober_picks(request: Request,
+                       x_flagship_secret: str | None = Header(default=None)):
+    """The providers paid verified_route calls recommended in the last week.
+    Gated: the pick is the paid answer, so it is not served publicly."""
+    _require_secret(x_flagship_secret)
+    from gateway.services import route_picks
+    return {"picks": await route_picks.recent(days=7)}
+
+
 @router.post("/v1/prober/run")
 @limiter.limit("10/minute")   # keeps the 401 path from being brute-forced
 async def prober_ingest(request: Request,
@@ -535,21 +565,7 @@ async def prober_ingest(request: Request,
     run. Best-effort storage: 200 when fully stored, 202 when accepted but
     not (fully) stored — the prober never fails its run over storage.
     """
-    secret = settings.FLAGSHIP_INGEST_SECRET
-    if not secret:
-        raise HTTPException(status_code=404, detail="Not found")
-    # compare_digest on str raises TypeError on any non-ASCII character, and
-    # header values are latin-1 decoded — so a garbage byte in the header would
-    # answer 500 instead of 401. Compare bytes, and treat any failure as no.
-    authorized = False
-    try:
-        authorized = bool(x_flagship_secret) and hmac.compare_digest(
-            x_flagship_secret.encode("utf-8", "ignore"), secret.encode("utf-8"),
-        )
-    except Exception:
-        authorized = False
-    if not authorized:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_secret(x_flagship_secret)
     try:
         payload = await request.json()
     except Exception:

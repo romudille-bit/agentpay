@@ -7,8 +7,9 @@ x402 marketplace as a REAL paying customer, then scores each service on
 whether it delivered — the axis usage-ranking can't see (PROBER_SPEC).
 
 Each run:
-  1. SELECT  — unsettled verdicts to re-probe + recent verified_route
-               recommendations + canonical needs × rank() top-K, interleaved
+  1. SELECT  — unsettled verdicts to re-probe + verified_route picks (bought
+               per need, queued from buyers' calls, recent on the ledger)
+               + canonical needs × rank() top-K, interleaved
                round-robin → deduped candidates, paid set capped
   2. T0      — free probes on ALL candidates: alive? 402 well-formed?
                price honest? MPP option advertised? [MR-3]
@@ -33,6 +34,8 @@ Identity & config (env):
   PROBER_RETEST_MAX       — unsettled verdicts to re-probe per run (default 6;
                             0 disables re-probing)
   PROBER_NEEDS            — comma list overriding the canonical needs
+  PROBER_PICK_NEEDS       — needs to buy a verified_route pick for ($0.01 each,
+                            inside the run cap); "none" turns it off
   PROBER_JITTER_MAX_S     — random start delay in seconds (default 0; the
                             Railway cron sets this for ±jitter)
   FLAGSHIP_INGEST_SECRET  — reused for the ledger ingest POST
@@ -57,6 +60,7 @@ GATEWAY = os.environ.get("AGENTPAY_GATEWAY_URL", "https://agentpay.tools")
 # Generic UA (anti-special-casing): a seller shouldn't be able to greet the
 # prober differently from any other x402 buyer.
 PROBE_UA = "Mozilla/5.0 (compatible; x402-client)"
+VERIFIED_ROUTE_PRICE = Decimal("0.01")
 
 try:
     import agentpay  # noqa: F401
@@ -87,6 +91,16 @@ def _needs_from_env() -> list[str]:
     return needs or list(probe.DEFAULT_NEEDS)
 
 
+def _pick_needs_from_env() -> list[str]:
+    """Needs to buy a verified_route pick for. PROBER_PICK_NEEDS overrides;
+    "none" turns buying off."""
+    raw = os.environ.get("PROBER_PICK_NEEDS", "")
+    if raw.strip().lower() in ("none", "off", "0"):
+        return []
+    needs = [n.strip() for n in raw.split(",") if n.strip()]
+    return needs or list(probe.DEFAULT_PICK_NEEDS)
+
+
 def rank_needs(needs: list[str], budget: Decimal) -> dict[str, list[dict]]:
     """rank() each need against Bazaar. Best-effort per need — one dead query
     never kills the sweep."""
@@ -114,30 +128,96 @@ def recent_recommendations(days: int = 7) -> list[dict]:
         log(f"ledger fetch failed (recent recs skipped): {e}")
         return []
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    out: list[dict] = []
-    for run in (data.get("runs") or []) if isinstance(data, dict) else []:
-        ts = probe._parse_ts((run or {}).get("run_at_iso") or (run or {}).get("run_at"))
-        if ts is None or ts < cutoff:
-            continue
-        rec = (((run.get("findings") or {}).get("vetting") or {}).get("recommendation")) or {}
-        if not rec.get("url"):
-            continue
-        price = rec.get("price_usd")
-        try:
-            price_usd = Decimal(str(price)) if price is not None else None
-        except (InvalidOperation, ValueError):
-            price_usd = None
-        out.append({
-            "name": rec.get("name") or rec.get("url"),
-            "url": rec["url"],
-            "pay_to": (rec.get("pay_to") or "").lower(),
-            "price_usd": price_usd,
-            "network": rec.get("network", ""),
-            "accepts": (rec.get("ready_to_pay") or {}).get("accepts") or {},
-        })
+    out = recommendations_from_ledger(data, datetime.now(timezone.utc) - timedelta(days=days))
     if out:
         log(f"recent verified_route recs: {len(out)}")
+    return out
+
+
+def recommendations_from_ledger(data: object, cutoff: datetime) -> list[dict]:
+    """Pure: the picks in a /ledger.json body newer than `cutoff`. A run's time
+    and findings sit under `reasoning`; `started` covers a run without one."""
+    out: list[dict] = []
+    for run in (data.get("runs") or []) if isinstance(data, dict) else []:
+        if not isinstance(run, dict):
+            continue
+        why = run.get("reasoning") if isinstance(run.get("reasoning"), dict) else {}
+        ts = probe._parse_ts(why.get("run_at") or run.get("started"))
+        if ts is None or ts < cutoff:
+            continue
+        rec = (((why.get("findings") or {}).get("vetting") or {}).get("recommendation")) or {}
+        cand = pick_candidate(rec)
+        if cand:
+            out.append(cand)
+    return out
+
+
+def pick_candidate(rec: dict | None, need: str | None = None) -> dict | None:
+    """A verified_route recommendation (or a stored pick) as a probe candidate."""
+    if not isinstance(rec, dict) or not rec.get("url"):
+        return None
+    price = rec.get("price_usd")
+    try:
+        price_usd = Decimal(str(price)) if price is not None else None
+    except (InvalidOperation, ValueError):
+        price_usd = None
+    cand = {
+        "name": rec.get("name") or rec["url"],
+        "url": rec["url"],
+        "pay_to": (rec.get("pay_to") or "").lower(),
+        "price_usd": price_usd,
+        "network": rec.get("network", ""),
+        "accepts": rec.get("accepts") or (rec.get("ready_to_pay") or {}).get("accepts") or {},
+    }
+    for k in ("input_spec", "output_keys"):
+        if rec.get(k):
+            cand[k] = rec[k]
+    if need:
+        cand["need"] = need
+    return cand
+
+
+def queued_picks() -> list[dict]:
+    """Picks paid verified_route calls returned in the last week, from the
+    gateway's gated queue. [] without the ingest secret or on any failure."""
+    secret = os.environ.get("FLAGSHIP_INGEST_SECRET", "")
+    if not secret:
+        return []
+    try:
+        req = urllib.request.Request(
+            f"{GATEWAY}/v1/prober/picks",
+            headers={"X-Flagship-Secret": secret, "User-Agent": PROBE_UA})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            picks = json.loads(r.read().decode()).get("picks") or []
+    except Exception as e:
+        log(f"pick queue fetch failed (skipped): {e}")
+        return []
+    # The buyer's need text stays out of the public scores.
+    out = [c for c in (pick_candidate(p) for p in picks) if c]
+    if out:
+        log(f"queued verified_route picks: {len(out)}")
+    return out
+
+
+def buy_picks(session, needs: list[str], budget: Decimal) -> list[dict]:
+    """Buy verified_route once per need and return each pick as a candidate:
+    the ranking a buyer gets, which a single Bazaar search does not show."""
+    out: list[dict] = []
+    for need in needs:
+        if session.would_exceed(VERIFIED_ROUTE_PRICE):
+            log("pick buying stopped: cap reached")
+            break
+        try:
+            res = session.call("verified_route", {"need": need, "budget_usd": float(budget)})
+            cand = pick_candidate((res.data or {}).get("recommendation"), need=need)
+        except Exception as e:
+            log(f"verified_route '{need}' failed: {e}")
+            continue
+        if cand:
+            out.append(cand)
+            log(f"pick '{need}': {cand['name']}")
+        else:
+            log(f"pick '{need}': no confident pick")
     return out
 
 
@@ -469,8 +549,13 @@ def main() -> int:
 
     # 1. SELECT
     ranked = rank_needs(needs, Decimal(str(max_spend)))
-    recent = recent_recommendations()
-    retest = probe.retest_queue(current_scores(), limit=retest_max) if retest_max else []
+    # Picks first: bought now, queued from buyers' calls, then the ledger's.
+    pick_needs = _pick_needs_from_env()
+    bought = buy_picks(s, pick_needs, max_probe) if pick_needs else []
+    published = current_scores()
+    recent = probe.unconfirmed_picks(bought + queued_picks() + recent_recommendations(),
+                                     published)
+    retest = probe.retest_queue(published, limit=retest_max) if retest_max else []
     if retest:
         log(f"re-probing {len(retest)} unsettled verdict(s): "
             + ", ".join(str(c.get("name"))[:28] for c in retest))

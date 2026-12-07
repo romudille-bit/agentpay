@@ -30,6 +30,10 @@ DEFAULT_NEEDS = [
     "wallet screening", "news", "market data", "pdf ocr",
 ]
 
+# Needs the prober buys a verified_route pick for: its own needs plus the
+# phrasings buyers use.
+DEFAULT_PICK_NEEDS = DEFAULT_NEEDS + ["ai inference", "crypto prices", "dex pair liquidity"]
+
 # Plausible request params per need — generic {} gets rejected pre-payment by
 # most services ("supply `symbol`…"), making probes unscoreable. These cover
 # the common param spellings; unknown keys are ignored by most handlers.
@@ -47,6 +51,8 @@ NEED_PARAMS: dict[str, dict] = {
     "market data":     {"symbol": "BTC", "token": "BTC"},
     "pdf ocr":         {"url": "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"},
 }
+NEED_PARAMS["ai inference"] = NEED_PARAMS["llm inference"]
+NEED_PARAMS["crypto prices"] = NEED_PARAMS["token price"]
 
 
 def _is_schema_stub(v: object) -> bool:
@@ -304,6 +310,14 @@ def retest_queue(scores: Iterable[dict], limit: int = 6) -> list[dict]:
     return out[:limit] if limit else out
 
 
+def unconfirmed_picks(picks: Iterable[dict], scores: Iterable[dict]) -> list[dict]:
+    """Picks still worth a paid probe: a pick whose delivery is already
+    confirmed in the window is left out, so picks do not crowd out discovery."""
+    confirmed = {s.get("resource_url") for s in scores
+                 if s.get("confidence") == "confirmed" and not s.get("flags")}
+    return [c for c in picks if c.get("url") not in confirmed]
+
+
 def _as_decimal(v: object) -> Optional[Decimal]:
     if v is None:
         return None
@@ -402,7 +416,7 @@ def select_candidates(
         add(cand, need=cand.get("need") or "retest")
     # Recent recommendations next — the freshness guarantee outranks sweep order.
     for cand in recent:
-        add(cand, need="recently recommended")
+        add(cand, need=cand.get("need") or "recently recommended")
     for cand, need in _round_robin(ranked, top_k):
         add(cand, need=need)
     # T0 breadth: free probes cost nothing, so the WHOLE survivor list gets a
