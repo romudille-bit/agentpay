@@ -33,6 +33,7 @@ class Settings(BaseSettings):
 
     # Dune Analytics
     DUNE_API_KEY: str = ""
+    JINA_API_KEY: str = ""       # web_search needs it; url_reader works without
 
     # Public gateway URL (used in faucet snippets, discovery endpoints)
     AGENTPAY_GATEWAY_URL: str = ""

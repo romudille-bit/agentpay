@@ -1386,7 +1386,9 @@ async function callToolRequest(request) {
     const result = await callTool(name, args, payment);
     if (result && result._meta?.[META_PAYMENT_RESPONSE]) return result;
     const text = resultText(result);
-    return { content: [{ type: 'text', text }] };
+    // The gateway reports an upstream failure as { error }; mark it so the client can tell.
+    const failed = result && typeof result === 'object' && typeof result.error === 'string';
+    return { content: [{ type: 'text', text }], ...(failed ? { isError: true } : {}) };
   } catch (err) {
     if (err instanceof McpError) throw err;
     if (err instanceof MissingInputsError) return err.result;

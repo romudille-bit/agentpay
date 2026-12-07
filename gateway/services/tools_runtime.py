@@ -12,6 +12,7 @@ from a separate constants module just to read them back here.
 """
 
 import asyncio
+from datetime import timezone
 import logging
 import statistics
 import time
@@ -176,6 +177,39 @@ def _make_session_create(params: dict) -> dict:
 
 _CG_COIN_CACHE: dict[str, tuple[str, str | None] | None] = {}
 
+# CoinGecko's keyless tier rate-limits by IP, and every caller shares ours.
+_CG_PRICE_TTL = 60.0          # serve a fresh answer from memory
+_CG_PRICE_STALE = 600.0       # serve this old an answer when CoinGecko refuses
+_CG_PRICE_CACHE: dict[tuple, tuple[float, dict]] = {}
+
+
+async def _cg_simple_price(client: httpx.AsyncClient, ids: str, **extra) -> dict:
+    """/simple/price for `ids` in USD: cached briefly, retried once on a 429,
+    and answered from a recent copy when CoinGecko still refuses."""
+    key = (ids, tuple(sorted(extra.items())))
+    hit = _CG_PRICE_CACHE.get(key)
+    now = time.monotonic()
+    if hit and now - hit[0] < _CG_PRICE_TTL:
+        return hit[1]
+    try:
+        for attempt in (0, 1):
+            resp = await client.get(f"{settings.COINGECKO_API_URL}/simple/price",
+                                    params={"ids": ids, "vs_currencies": "usd", **extra},
+                                    timeout=10.0)
+            if resp.status_code != 429 or attempt:
+                break
+            await asyncio.sleep(1.0)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception:
+        if hit and now - hit[0] < _CG_PRICE_STALE:
+            return hit[1]
+        raise
+    if len(_CG_PRICE_CACHE) > 500:
+        _CG_PRICE_CACHE.clear()
+    _CG_PRICE_CACHE[key] = (now, data)
+    return data
+
 
 async def _coingecko_coin(client: httpx.AsyncClient, symbol: str) -> tuple[str, str | None] | None:
     """(coin id, name) for a symbol or id, or None. A bare symbol is never used
@@ -203,17 +237,8 @@ async def _fetch_token_price(client: httpx.AsyncClient, params: dict) -> dict:
     if not coin:
         return {"error": f"Token '{symbol}' not found on CoinGecko"}
     coin_id, name = coin
-    resp = await client.get(
-        f"{settings.COINGECKO_API_URL}/simple/price",
-        params={
-            "ids": coin_id,
-            "vs_currencies": "usd",
-            "include_24hr_change": "true",
-            "include_market_cap": "true",
-        },
-    )
-    resp.raise_for_status()
-    data = resp.json().get(coin_id, {})
+    data = (await _cg_simple_price(client, coin_id, include_24hr_change="true",
+                                   include_market_cap="true")).get(coin_id, {})
     if not data:
         return {"error": f"Token '{symbol}' not found on CoinGecko"}
     return {
@@ -381,16 +406,17 @@ async def _fetch_whale_activity(client: httpx.AsyncClient, params: dict) -> dict
     if not contract:
         return {"error": f"Token {token} not supported. Supported: {list(_ERC20_CONTRACTS)}"}
 
-    # Get price for USD value estimation
+    # The USD filter needs a price; without one the list would be unfiltered.
     coin_id = _COINGECKO_IDS.get(token.lower())
     price_usd = 0.0
     if coin_id:
-        price_resp = await client.get(
-            f"{settings.COINGECKO_API_URL}/simple/price",
-            params={"ids": coin_id, "vs_currencies": "usd"},
-        )
-        if price_resp.status_code == 200:
-            price_usd = price_resp.json().get(coin_id, {}).get("usd", 0)
+        try:
+            price_usd = (await _cg_simple_price(client, coin_id)).get(coin_id, {}).get("usd", 0)
+        except Exception:
+            price_usd = 0.0
+    if not price_usd:
+        return {"error": f"price for {token} is unavailable, so the min_usd filter "
+                         "cannot be applied; retry shortly"}
 
     # Fetch recent transfers for this token contract
     resp = await client.get(
@@ -415,13 +441,10 @@ async def _fetch_whale_activity(client: httpx.AsyncClient, params: dict) -> dict
         try:
             decimals = int(tx.get("tokenDecimal", "18") or "18")
             amount = int(tx.get("value", "0")) / (10 ** decimals)
-            if price_usd:
-                usd_value = amount * price_usd
-                if usd_value < min_usd:
-                    continue  # reliably below threshold — skip
-            else:
-                usd_value = None  # price unavailable — include with null
-            total_volume += usd_value or 0
+            usd_value = amount * price_usd
+            if usd_value < min_usd:
+                continue
+            total_volume += usd_value
 
             # Full addresses + tx hash, unlabelled: callers do their own exchange lookup.
             large_moves.append({
@@ -429,7 +452,7 @@ async def _fetch_whale_activity(client: httpx.AsyncClient, params: dict) -> dict
                 "to": tx.get("to", ""),
                 "amount": round(amount, 4),
                 "token": tx.get("tokenSymbol", token),
-                "usd_value": round(usd_value, 2) if usd_value else None,
+                "usd_value": round(usd_value, 2),
                 "minutes_ago": round((now - int(tx.get("timeStamp", now))) / 60),
                 "tx_hash": tx.get("hash", ""),
             })
@@ -571,46 +594,87 @@ async def _fetch_fear_greed_index(client: httpx.AsyncClient, params: dict) -> di
     return result
 
 
+# Publisher feeds: keyless, and reachable from a datacenter address.
+_NEWS_FEEDS = (
+    ("cointelegraph", "https://cointelegraph.com/rss"),
+    ("decrypt", "https://decrypt.co/feed"),
+)
+_NEWS_UA = "Mozilla/5.0 (compatible; AgentPay/1.0; +https://agentpay.tools)"
+
+
+def _parse_feed(xml_text: str, source: str) -> list[dict]:
+    """RSS 2.0 items as headline dicts; [] when the document does not parse."""
+    import re
+    from email.utils import parsedate_to_datetime
+    from xml.etree import ElementTree
+
+    if "<!DOCTYPE" in xml_text or "<!ENTITY" in xml_text:   # no entity expansion
+        return []
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError:
+        return []
+    out = []
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        if not title or not link:
+            continue
+        try:
+            published = parsedate_to_datetime(item.findtext("pubDate") or "")
+            published_at = published.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (TypeError, ValueError):
+            published_at = None
+        summary = re.sub(r"<[^>]+>", " ", item.findtext("description") or "")
+        out.append({"title": title, "url": link, "source": source,
+                    "published_at": published_at,
+                    "summary": " ".join(summary.split())[:280]})
+    return out
+
+
+def _news_terms(currencies: str) -> list[str]:
+    """Words that mark a headline as about a token: its symbol and its name."""
+    terms = []
+    for sym in (t.strip().lower() for t in currencies.split(",")):
+        if sym:
+            terms.append(sym)
+            name = _COINGECKO_IDS.get(sym, "").split("-")[0]
+            if name and name != sym:
+                terms.append(name)
+    return terms
+
+
 async def _fetch_crypto_news(client: httpx.AsyncClient, params: dict) -> dict:
-    currencies = params.get("currencies", "BTC,ETH")
-    filter_type = params.get("filter", "hot")
-    sort = filter_type if filter_type in ("hot", "new", "rising", "top") else "hot"
+    import re
 
-    # One subreddit query per currency token, merged and sorted by score
-    tokens = [t.strip().lower() for t in currencies.split(",") if t.strip()]
-    query = " OR ".join(tokens) if tokens else currencies
+    currencies = params.get("currencies") or "BTC,ETH"
 
-    resp = await client.get(
-        "https://www.reddit.com/r/CryptoCurrency/search.json",
-        params={"q": query, "sort": sort, "restrict_sr": "1", "limit": "10", "t": "week"},
-        headers={"User-Agent": "AgentPay/1.0"},
-        timeout=10.0,
-    )
-    resp.raise_for_status()
-    posts = resp.json().get("data", {}).get("children", [])
+    async def _one(source: str, url: str) -> list[dict]:
+        try:
+            resp = await client.get(url, headers={"User-Agent": _NEWS_UA},
+                                    timeout=10.0, follow_redirects=True)
+            resp.raise_for_status()
+            return _parse_feed(resp.text, source)
+        except Exception as e:
+            logger.warning(f"crypto_news feed {source} failed: {_safe_error(e)}")
+            return []
 
-    headlines = []
-    for p in posts[:5]:
-        d = p["data"]
-        sentiment = "bullish" if d.get("upvote_ratio", 0.5) >= 0.65 else (
-            "bearish" if d.get("upvote_ratio", 0.5) <= 0.35 else "neutral"
-        )
-        headlines.append({
-            "title": d.get("title", ""),
-            "url": d.get("url", ""),
-            "source": d.get("domain", "reddit.com"),
-            "sentiment": sentiment,
-            "score": d.get("score", 0),
-            "comments": d.get("num_comments", 0),
-            "published_at": d.get("created_utc", 0),
-        })
+    feeds = await asyncio.gather(*[_one(s, u) for s, u in _NEWS_FEEDS])
+    items = [h for feed in feeds for h in feed]
+    if not items:
+        return {"error": "no news feed could be read; retry shortly"}
+    items.sort(key=lambda h: h["published_at"] or "", reverse=True)
 
+    terms = _news_terms(currencies)
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, terms)) + r")\b", re.I) if terms else None
+    matched = [h for h in items if pattern and pattern.search(f"{h['title']} {h['summary']}")]
+    headlines = (matched or items)[:8]
     return {
         "currencies": currencies,
-        "filter": sort,
+        "matched": bool(matched),
         "count": len(headlines),
         "headlines": headlines,
-        "source": "reddit/r/CryptoCurrency",
+        "source": "+".join(s for s, _ in _NEWS_FEEDS),
     }
 
 
@@ -1095,13 +1159,8 @@ async def _fetch_open_interest(client: httpx.AsyncClient, params: dict) -> dict:
         if not coin_id:
             return 0.0
         try:
-            r = await client.get(
-                f"{settings.COINGECKO_API_URL}/simple/price",
-                params={"ids": coin_id, "vs_currencies": "usd"},
-                timeout=8.0,
-            )
-            r.raise_for_status()
-            return float(r.json().get(coin_id, {}).get("usd", 0))
+            data = await _cg_simple_price(client, coin_id)
+            return float(data.get(coin_id, {}).get("usd", 0))
         except Exception:
             return 0.0
 
@@ -1461,10 +1520,18 @@ async def _fetch_orderbook_depth(client: httpx.AsyncClient, params: dict) -> dic
     }
 
 
+def _jina_headers() -> dict:
+    headers = {"User-Agent": "AgentPay/1.0"}
+    if settings.JINA_API_KEY:
+        headers["Authorization"] = f"Bearer {settings.JINA_API_KEY}"
+    return headers
+
+
 async def _fetch_url_reader(client: httpx.AsyncClient, params: dict) -> dict:
     """Convert any URL to clean LLM-ready markdown via Jina Reader (r.jina.ai).
 
-    Free, no API key required. Strips ads, navigation, and boilerplate.
+    Strips ads, navigation, and boilerplate. Works without a key; JINA_API_KEY
+    raises the rate limit.
     Returns up to 10,000 characters of the page content.
     """
     url = params.get("url", "").strip()
@@ -1475,13 +1542,12 @@ async def _fetch_url_reader(client: httpx.AsyncClient, params: dict) -> dict:
 
     resp = await client.get(
         f"https://r.jina.ai/{url}",
-        headers={
-            "Accept": "text/markdown",
-            "User-Agent": "AgentPay/1.0",
-        },
+        headers={"Accept": "text/markdown", **_jina_headers()},
         timeout=20.0,
         follow_redirects=True,
     )
+    if resp.status_code in (400, 403, 422, 451):
+        return {"error": f"the reader could not fetch this URL (upstream status {resp.status_code})"}
     resp.raise_for_status()
     content = resp.text
     max_chars = 10_000
@@ -1498,19 +1564,18 @@ async def _fetch_url_reader(client: httpx.AsyncClient, params: dict) -> dict:
 async def _fetch_web_search(client: httpx.AsyncClient, params: dict) -> dict:
     """Web search returning top results with full content via Jina Search (s.jina.ai).
 
-    Free, no API key required. Returns up to 5 results with LLM-ready content.
+    Jina Search needs JINA_API_KEY. Returns up to 5 results with LLM-ready content.
     """
     query = params.get("query", "").strip()
     if not query:
         return {"error": "query parameter is required"}
+    if not settings.JINA_API_KEY:
+        return {"error": "web_search is not available right now (search backend not configured)"}
 
     from urllib.parse import quote
     resp = await client.get(
         f"https://s.jina.ai/{quote(query)}",
-        headers={
-            "Accept": "application/json",
-            "User-Agent": "AgentPay/1.0",
-        },
+        headers={"Accept": "application/json", **_jina_headers()},
         timeout=20.0,
         follow_redirects=True,
     )
@@ -1595,13 +1660,7 @@ async def _fetch_market_snapshot(client: httpx.AsyncClient) -> dict:
     async def _crypto() -> dict:
         """BTC + ETH price from CoinGecko."""
         try:
-            r = await client.get(
-                f"{settings.COINGECKO_API_URL}/simple/price",
-                params={"ids": "bitcoin,ethereum", "vs_currencies": "usd"},
-                timeout=10.0,
-            )
-            r.raise_for_status()
-            data = r.json()
+            data = await _cg_simple_price(client, "bitcoin,ethereum")
             return {
                 "btc": data.get("bitcoin", {}).get("usd", None),
                 "eth": data.get("ethereum", {}).get("usd", None),

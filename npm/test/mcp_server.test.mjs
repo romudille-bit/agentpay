@@ -241,6 +241,21 @@ test('an unknown tool name is a protocol error, not a gateway call', async () =>
   assert.equal(g.seen.filter((r) => r.method === 'POST').length, 0);
 });
 
+test('a gateway result that is an error object is marked isError', async () => {
+  const tools = { tools: [{ name: 'web_search', description: 'x', price_usdc: '0',
+                            parameters: { type: 'object', properties: {} } }] };
+  const g = await fakeGateway((req) => {
+    if (req.url === '/tools') return { json: tools };
+    if (!req.headers['x-payment']) return { status: 402, json: { payment_id: 'p1', amount_usdc: '0' } };
+    return { json: { result: { error: 'upstream s.jina.ai returned 401' } } };
+  });
+  const { replies } = await callOnce(g.url, { name: 'web_search', arguments: { query: 'x' } });
+  g.server.close();
+
+  assert.equal(replies[0].result.isError, true);
+  assert.match(textOf(replies[0]), /returned 401/);
+});
+
 test('verified_route_preview is a remote-only name: stdio keeps one verified_route', async () => {
   const g = await fakeGateway((req) => (req.url === '/tools'
     ? { json: { tools: [...toolsList.tools, { name: 'verified_route', description: 'x', price_usdc: '0.01' }] } }

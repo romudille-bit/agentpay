@@ -1411,6 +1411,31 @@ class TestHydrationEndpointFallback:
             reload_tools(snapshot)
 
     @pytest.mark.asyncio
+    async def test_seed_hints_win_over_a_stored_older_copy(self, monkeypatch):
+        """returns, use_when, avoid_when, triggers and the example describe the
+        code's own answer, so a non-blank older row must not be what /tools serves."""
+        import gateway.main as main_module
+        import gateway.services.supabase as sb_module
+        from gateway.main import _hydrate_tools_from_supabase
+        from registry import get_tool, list_tools, reload_tools
+        from registry.registry import _TOOLS as _SEED
+
+        monkeypatch.setattr(main_module, "settings", sb_module.settings)
+        snapshot = list(list_tools())
+        rows = [{"name": "verified_route", "endpoint": "", "price_usdc": "0.01", "active": True,
+                 "returns": "old returns", "use_when": "old", "avoid_when": "old",
+                 "triggers": ["old"], "response_example": {"old": True}}]
+        try:
+            with respx.mock:
+                respx.get(f"{SB}/rest/v1/tools").mock(return_value=httpx.Response(200, json=rows))
+                await _hydrate_tools_from_supabase()
+            vr, seed = get_tool("verified_route"), _SEED["verified_route"]
+            for field in ("returns", "use_when", "avoid_when", "triggers", "response_example"):
+                assert getattr(vr, field) == getattr(seed, field)
+        finally:
+            reload_tools(snapshot)
+
+    @pytest.mark.asyncio
     async def test_startup_warning_names_tools_with_blank_fields(
             self, monkeypatch, caplog):
         """invariant: if a blank discovery field ever survives the

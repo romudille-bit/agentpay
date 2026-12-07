@@ -88,7 +88,7 @@ Restart Claude Desktop. Try asking:
 | `open_interest` | Free | Total OI + 1h/24h change + median long/short ratio across Binance, OKX, Gate.io, Bitget |
 | `orderbook_depth` | Free | Best bid/ask + slippage at $10k/$50k/$250k notional |
 | `funding_rates` | Free | Perp funding rates across Binance, Bybit, and OKX |
-| `crypto_news` | Free | Latest headlines and community sentiment from Reddit |
+| `crypto_news` | Free | Latest crypto headlines from Cointelegraph and Decrypt, filtered by token |
 | `yield_scanner` | Free | Best DeFi yield opportunities for a token across protocols |
 | `dune_query` | Free | Run any Dune Analytics query by ID |
 | `session_create` | $0.01 | Open a budget-capped agent session with a hard spend cap |

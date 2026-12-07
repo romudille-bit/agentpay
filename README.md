@@ -88,7 +88,7 @@ Every call is session-tracked — you get a receipt showing every tool called, e
 | `open_interest` | `symbol` (BTC, ETH…) | total_oi_usd (summed across oi_venues), oi_change_1h/24h_pct, long_short_ratio |
 | `orderbook_depth` | `symbol` (e.g. ETHUSDT) | best_bid/ask, spread_pct, slippage at $10k/$50k/$250k |
 | `funding_rates` | `asset` (optional) | funding_rate_pct, annualized_rate_pct, sentiment per exchange |
-| `crypto_news` | `currencies` (e.g. "ETH,BTC"), `filter` | headlines[] with title, url, sentiment, score |
+| `crypto_news` | `currencies` (e.g. "ETH,BTC") | headlines[] with title, url, source, published_at, summary |
 | `yield_scanner` | `token`, `chain` (optional), `min_tvl` | top 10 pools by APY with protocol, tvl_usd, risk_level |
 | `dune_query` | `query_id`, `limit`, `fast_only` | rows[], columns[], row_count from Dune Analytics |
 | `session_create` | `agent_address`, `max_spend`, `label` | session_id, budget config, gateway_url, receipt — **$0.01** |
@@ -377,7 +377,7 @@ gateway (FastAPI on Railway)
             ├── Etherscan V2      gas_tracker, whale_activity, wallet_balance
             ├── DeFiLlama         defi_tvl, yield_scanner
             ├── alternative.me    fear_greed_index
-            ├── Reddit            crypto_news
+            ├── Cointelegraph, Decrypt  crypto_news
             ├── Dune Analytics    dune_query
             ├── GoPlus            token_security
             └── Binance+Bybit+OKX funding_rates, open_interest, orderbook_depth
