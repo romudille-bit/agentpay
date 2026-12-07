@@ -5,7 +5,7 @@ routes/agent.py — Agent-native onboarding.
                             Free. No payment, no form, no human in the loop.
 
 This is the top of AgentPay's Phase-1 funnel (see STRATEGY.md). An autonomous
-agent can discover AgentPay, register, and immediately start calling the 17 free
+agent can discover AgentPay, register, and immediately start calling the 16 free
 tools — three API calls, zero human involvement:
 
     POST /v1/agent/register          → { wallet, session_token, ... }

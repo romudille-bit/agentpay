@@ -44,7 +44,7 @@ HARNESSES: dict[str, dict] = {
             "(Enterprise/Edu: an admin first allows it under Permissions &amp; Roles → Connected Data.)",
             "Apps → <b>Create</b>.",
             "Name <b>AgentPay</b>, endpoint URL below, authentication <b>None</b>.",
-            "Click <b>Scan Tools</b> — the 23 tools appear.",
+            "Click <b>Scan Tools</b> — the 24 tools appear.",
         ],
         "notes": [
             "Pro accounts get read/fetch tools only. The 20 free AgentPay tools are read-only "
@@ -134,7 +134,7 @@ def _tabs(gateway_url: str, current: str | None) -> str:
 def _common(gateway_url: str) -> str:
     return f"""
 <h2>What you get</h2>
-<p>The keyless AgentPay tool set: 17 free crypto and market-data tools, the <code>verified_route_preview</code>
+<p>The keyless AgentPay tool set: 16 free crypto and market-data tools, the <code>verified_route_preview</code>
 trust preview (which x402 provider for a need is real and actually used), and <code>estimate_plan</code>
 (price a multi-tool plan before spending). No account, no key, nothing to fund.</p>
 <h2>First thing to try</h2>

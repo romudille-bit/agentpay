@@ -91,11 +91,10 @@ def plan_eth_analysis(tools: list[dict], budget: str) -> list[dict]:
       2. dex_liquidity    — market depth and volume
       3. gas_tracker      — network conditions
       4. whale_activity   — large holder sentiment
-      5. dune_query       — deepest onchain data (most expensive)
 
     Only include tools that fit within the remaining budget.
     """
-    priority = ["token_price", "dex_liquidity", "gas_tracker", "whale_activity", "dune_query"]
+    priority = ["token_price", "dex_liquidity", "gas_tracker", "whale_activity"]
     tool_map = {t["name"]: t for t in tools}
 
     planned = []
@@ -175,7 +174,7 @@ def main():
     with Session(wallet=wallet, gateway_url=GATEWAY_URL, max_spend=MAX_BUDGET) as session:
 
         # --- token_price -------------------------------------------------
-        print("  [1/5] token_price — current ETH price and momentum")
+        print("  [1/4] token_price — current ETH price and momentum")
         try:
             r = session.call("token_price", {"symbol": "ETH"})
             d = r.get("result", r)
@@ -188,7 +187,7 @@ def main():
             print(f"    SKIPPED — {e}\n")
 
         # --- dex_liquidity -----------------------------------------------
-        print("  [2/5] dex_liquidity — ETH/USDC market depth and volume")
+        print("  [2/4] dex_liquidity — ETH/USDC market depth and volume")
         try:
             r = session.call("dex_liquidity", {"token_a": "ETH", "token_b": "USDC"})
             d = r.get("result", r)
@@ -202,7 +201,7 @@ def main():
             print(f"    SKIPPED — {e}\n")
 
         # --- gas_tracker -------------------------------------------------
-        print("  [3/5] gas_tracker — Ethereum network conditions")
+        print("  [3/4] gas_tracker — Ethereum network conditions")
         try:
             r = session.call("gas_tracker", {})
             d = r.get("result", r)
@@ -215,7 +214,7 @@ def main():
             print(f"    SKIPPED — {e}\n")
 
         # --- whale_activity ----------------------------------------------
-        print("  [4/5] whale_activity — large ETH/WETH transfers (>$500k)")
+        print("  [4/4] whale_activity — large ETH/WETH transfers (>$500k)")
         try:
             r = session.call("whale_activity", {"token": "ETH", "min_usd": 500_000})
             d = r.get("result", r)
@@ -233,21 +232,6 @@ def main():
         except BudgetExceeded as e:
             print(f"    SKIPPED — {e}\n")
 
-        # --- dune_query --------------------------------------------------
-        print("  [5/5] dune_query — live onchain ETH data (query 3810512)")
-        try:
-            r = session.call("dune_query", {"query_id": 3810512, "limit": 3})
-            d = r.get("result", r)
-            results["dune_query"] = d
-            print(f"    Rows returned: {d.get('row_count', 0)}")
-            print(f"    Columns:       {d.get('columns', [])}")
-            print(f"    Source:        {d.get('source')} | {d.get('generated_at','')[:19]}")
-            for row in d.get("rows", [])[:3]:
-                print(f"      {json.dumps(row, default=str)}")
-            _print_live(session, "dune_query", session._call_log[-1]["amount_usdc"])
-        except BudgetExceeded as e:
-            print(f"    SKIPPED — {e}\n")
-
         summary = session.summary()
 
     # ── Step 4: Final report ──────────────────────────────────────────────────
@@ -257,7 +241,6 @@ def main():
     liq_data   = results.get("dex_liquidity", {})
     gas_data   = results.get("gas_tracker", {})
     whale_data = results.get("whale_activity", {})
-    dune_data  = results.get("dune_query", {})
 
     eth_price     = Decimal(str(price_data.get("price_usd", 0) or 0))
     eth_change    = Decimal(str(price_data.get("change_24h_pct", 0) or 0))
@@ -265,7 +248,6 @@ def main():
     gas_fast      = gas_data.get("fast_gwei", "?")
     whale_count   = len(whale_data.get("large_transfers", []))
     whale_vol     = Decimal(str(whale_data.get("total_volume_usd", 0) or 0))
-    dune_rows     = dune_data.get("row_count", "n/a")
 
     print(f"""
   ETH @ ${eth_price:,.2f}  ({eth_change:+.4f}% 24h)
@@ -276,9 +258,6 @@ def main():
 
   Network:
     Ethereum gas (fast) {gas_fast} gwei  — network {"congested" if Decimal(str(gas_fast or 0)) > 50 else "normal"}
-
-  Onchain (Dune):
-    Query 3810512 returned {dune_rows} rows of live data
 """)
 
     # ── Step 5: Cost breakdown ────────────────────────────────────────────────

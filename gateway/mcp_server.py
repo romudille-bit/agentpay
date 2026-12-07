@@ -54,7 +54,7 @@ STELLAR_SECRET_KEY = os.environ.get("STELLAR_SECRET_KEY", "")
 # *an address* to fill the X-Payment `from=` field — not a funded wallet on any
 # particular network. If no key is provided we mint an ephemeral throwaway
 # keypair so the free tools work instantly against the (mainnet) gateway with no
-# faucet, no funding, and no network choice — this is the "17 free tools, no
+# faucet, no funding, and no network choice — this is the "16 free tools, no
 # USDC, no wallet setup" promise. A real funded *mainnet* key is required only
 # for the one paid tool (session_create); attempting it on the ephemeral wallet
 # raises a clear error below rather than leaking a Horizon 404.
@@ -191,7 +191,7 @@ async def _call_with_payment(tool_name: str, params: dict) -> dict:
         # call needlessly hits Horizon (and 404s outright if the wallet's
         # network doesn't match the gateway's). Retry with a unique `free:`
         # proof instead, mirroring the canonical SDK (agentpay/_client.py).
-        # This is what makes the 17 free tools usable on ANY wallet — funded
+        # This is what makes the 16 free tools usable on ANY wallet — funded
         # or not, right network or not — which is the zero-setup promise.
         from decimal import Decimal, InvalidOperation
         try:

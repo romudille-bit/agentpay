@@ -23,7 +23,7 @@ def test_root_html_for_browser(client):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
     body = r.text
-    # Hero pins the current positioning: economic intelligence layer, 17 free
+    # Hero pins the current positioning: economic intelligence layer, 16 free
     # tools, zero cost to start. If this copy changes, the CMO skill, README,
     # and CLAUDE.md must move together.
     assert "economic intelligence" in body

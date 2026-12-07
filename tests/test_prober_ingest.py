@@ -320,7 +320,7 @@ def test_scores_json_own_tools_enriched(monkeypatch):
     body = _client().get("/scores.json").json()
     own = body["own_tools"]
     assert own["tools"][0]["price_usdc"] == "0.01"
-    assert own["free_tools"]["count"] == 17
+    assert own["free_tools"]["count"] == 16
     assert "no payment" in own["free_tools"]["note"]
 
 

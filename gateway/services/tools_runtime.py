@@ -100,8 +100,6 @@ async def real_tool_response(tool_name: str, params: dict) -> dict:
                 result = await _fetch_dex_liquidity(client, params)
             elif tool_name == "whale_activity":
                 result = await _fetch_whale_activity(client, params)
-            elif tool_name == "dune_query":
-                result = await _fetch_dune_query(client, params)
             elif tool_name == "fear_greed_index":
                 result = await _fetch_fear_greed_index(client, params)
             elif tool_name == "crypto_news":
@@ -467,99 +465,6 @@ async def _fetch_whale_activity(client: httpx.AsyncClient, params: dict) -> dict
         "total_volume_usd": round(total_volume, 2),
         "source": "etherscan",
     }
-
-
-async def _fetch_dune_query(client: httpx.AsyncClient, params: dict) -> dict:
-    if not settings.DUNE_API_KEY:
-        return {"error": "DUNE_API_KEY not configured"}
-
-    try:
-        query_id = int(params.get("query_id") or 0)
-    except (TypeError, ValueError):
-        query_id = 0
-    if query_id <= 0:
-        return {"error": "query_id is required (an integer)"}
-
-    query_parameters = params.get("query_parameters", {})
-    limit = int(params.get("limit", 25))
-    fast_only = bool(params.get("fast_only", False))
-    headers = {"X-Dune-API-Key": settings.DUNE_API_KEY}
-    dune_base = "https://api.dune.com/api/v1"
-
-    # Always try cached results first (fast path for live bots)
-    cached = await client.get(
-        f"{dune_base}/query/{query_id}/results",
-        headers=headers,
-        params={"limit": limit},
-        timeout=15.0,
-    )
-    if cached.status_code == 200:
-        data = cached.json()
-        if data.get("is_execution_finished") and data.get("state") == "QUERY_STATE_COMPLETED":
-            rows = data.get("result", {}).get("rows", [])
-            cols = list(rows[0].keys()) if rows else []
-            return {
-                "query_id": query_id,
-                "execution_id": data.get("execution_id"),
-                "row_count": len(rows),
-                "columns": cols,
-                "rows": rows[:limit],
-                "generated_at": data.get("execution_ended_at", ""),
-                "source": "cached",
-                "fast_only": fast_only,
-            }
-
-    # fast_only=True: never execute a fresh query — return immediately if no cache
-    if fast_only:
-        return {
-            "error": "No cached results available for this query. Run without fast_only=True to execute fresh (may take up to 90s).",
-            "query_id": query_id,
-            "fast_only": True,
-        }
-
-    # fast_only=False (default): execute fresh query and poll up to 90s
-    exec_resp = await client.post(
-        f"{dune_base}/query/{query_id}/execute",
-        headers=headers,
-        json={"query_parameters": query_parameters},
-        timeout=15.0,
-    )
-    if exec_resp.status_code != 200:
-        return {"error": f"Dune execute failed (http {exec_resp.status_code})"}
-
-    execution_id = exec_resp.json().get("execution_id")
-
-    # Poll up to 90s
-    poll_client = httpx.AsyncClient(timeout=15.0)
-    async with poll_client:
-        for _ in range(45):
-            await asyncio.sleep(2)
-            poll = await poll_client.get(
-                f"{dune_base}/execution/{execution_id}/results",
-                headers=headers,
-                params={"limit": limit},
-            )
-            if poll.status_code != 200:
-                continue
-            pdata = poll.json()
-            state = pdata.get("state", "")
-            if state == "QUERY_STATE_COMPLETED":
-                rows = pdata.get("result", {}).get("rows", [])
-                cols = list(rows[0].keys()) if rows else []
-                return {
-                    "query_id": query_id,
-                    "execution_id": execution_id,
-                    "row_count": len(rows),
-                    "columns": cols,
-                    "rows": rows[:limit],
-                    "generated_at": pdata.get("execution_ended_at", ""),
-                    "source": "executed",
-                    "fast_only": False,
-                }
-            if state in ("QUERY_STATE_FAILED", "QUERY_STATE_CANCELLED"):
-                return {"error": f"Dune query {state}: {pdata.get('error', '')}"}
-
-    return {"error": "Dune query timed out after 90s"}
 
 
 async def _fetch_fear_greed_index(client: httpx.AsyncClient, params: dict) -> dict:

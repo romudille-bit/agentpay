@@ -14,6 +14,11 @@ project uses [Semantic Versioning](https://semver.org/).
   with those parameters. Unpaid calls still get the 402, which now carries
   the same suggestion. Classic Stellar payments keep the old defaults.
 
+### Removed (gateway)
+- `dune_query` is gone. On the gateway's Dune plan it could not execute a
+  query or read a cached result, so every call failed. 21 tools remain, 16
+  of them free.
+
 ### Changed (prober)
 - The prober pays the providers `verified_route` recommends: it buys one
   pick per need each sweep (`PROBER_PICK_NEEDS`, "none" to turn off), reads

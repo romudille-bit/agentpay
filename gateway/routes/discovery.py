@@ -372,7 +372,7 @@ async def well_known_agentpay():
         "name": "AgentPay",
         "version": "1.0",
         "tagline": "The trust layer for AI agents that pay per call — verified delivery, a capped session, a receipt.",
-        "description": "The trust layer for AI agents that pay per call — we pay x402 services ourselves, check they deliver, rank them, and give the agent a verifiable receipt; a session cap bounds every call. 17 tools free to start. USDC on Base or Stellar (standard x402), sBTC or STX on Stacks (any Stacks x402 client), no keys.",
+        "description": "The trust layer for AI agents that pay per call — we pay x402 services ourselves, check they deliver, rank them, and give the agent a verifiable receipt; a session cap bounds every call. 16 tools free to start. USDC on Base or Stellar (standard x402), sBTC or STX on Stacks (any Stacks x402 client), no keys.",
         "url": GATEWAY_URL,
         "payment_protocol": "x402",
         "payment_network": _primary_network(),
@@ -409,14 +409,14 @@ async def well_known_agent():
     paid_tools  = [t for t in tools if float(t.price_usdc) > 0]
     return {
         "name":        "AgentPay",
-        "description": "The trust layer for AI agents that pay per call — verified delivery before the payment, a capped session during it, and a verifiable receipt after; agents price a plan before spending and route to a tool that is known to deliver. 17 tools free to start. USDC on Base or Stellar (standard x402), sBTC or STX on Stacks (any Stacks x402 client), no keys.",
+        "description": "The trust layer for AI agents that pay per call — verified delivery before the payment, a capped session during it, and a verifiable receipt after; agents price a plan before spending and route to a tool that is known to deliver. 16 tools free to start. USDC on Base or Stellar (standard x402), sBTC or STX on Stacks (any Stacks x402 client), no keys.",
         "url":         GATEWAY_URL,
         "version":     "1.0",
 
         # ── How an agent onboards (free, zero human, zero funding) ───────────
         # Step 1: POST /v1/agent/register → mints a wallet + session_token,
         #         lists free tools. Free, no payment.
-        # Step 2: GET  /tools → discover all tools (17 free + session_create)
+        # Step 2: GET  /tools → discover all tools (16 free + session_create)
         # Step 3: POST /tools/{name}/call → call any tool; free tools settle
         #         $0 (no funding needed) but still produce a receipt.
         # Paid path: POST /v1/session/create ($0.01) is the Bazaar-indexed
@@ -480,7 +480,7 @@ async def well_known_l402_services():
     return {
         "version": "0.2.0",
         "name": "AgentPay",
-        "description": "The trust layer for AI agents that pay per call — verified delivery, a capped session and a verifiable receipt on every call. 17 tools free to start. USDC on Base or Stellar (standard x402), sBTC or STX on Stacks (any Stacks x402 client), no keys.",
+        "description": "The trust layer for AI agents that pay per call — verified delivery, a capped session and a verifiable receipt on every call. 16 tools free to start. USDC on Base or Stellar (standard x402), sBTC or STX on Stacks (any Stacks x402 client), no keys.",
         "homepage": GATEWAY_URL,
         "protocol": "x402",
         "protocols": ["x402"],
@@ -518,7 +518,7 @@ async def well_known_x402():
         "x402Version": 1,
         "gateway": GATEWAY_URL,
         "name": "AgentPay",
-        "description": "The trust layer for AI agents that pay per call — verified delivery, capped sessions and verifiable receipts. 17 tools free to start. USDC on Base or Stellar (standard x402), sBTC or STX on Stacks (any Stacks x402 client).",
+        "description": "The trust layer for AI agents that pay per call — verified delivery, capped sessions and verifiable receipts. 16 tools free to start. USDC on Base or Stellar (standard x402), sBTC or STX on Stacks (any Stacks x402 client).",
         "accepts": [
             # Base IS the standard x402 `exact` scheme (EIP-3009 via the CDP
             # facilitator) — any standard x402 client can pay here. Lead with it.
@@ -683,7 +683,7 @@ _AUTH_MD = f"""# AgentPay — agent access & authentication
 There is **no OAuth, no API key, and no signup form**. AgentPay authenticates
 agents the x402 way: by payment.
 
-## Free tier (17 tools, $0)
+## Free tier (16 tools, $0)
 
 1. Register (optional but recommended — mints an identity + session token):
 
@@ -744,7 +744,7 @@ async def mcp_server_card():
              "note": "wallet mode via AGENTPAY_ENABLE_PAID / AGENTPAY_BASE_KEY settles paid tools"}
     return JSONResponse(content={
         "serverInfo": {"name": "agentpay-mcp", "version": MCP_SERVER_VERSION},
-        "description": ("AgentPay x402 gateway as MCP tools: 17 free crypto/"
+        "description": ("AgentPay x402 gateway as MCP tools: 16 free crypto/"
                         "web data tools, keyless vetted routing (verified_route "
                         "preview), and pre-flight plan pricing."),
         "transports": [remote, stdio] if settings.MCP_UPSTREAM_URL else [stdio],
@@ -823,7 +823,7 @@ def build_llms_txt() -> str:
     content = f"""\
 # AgentPay
 
-> The trust layer for AI agents that pay per call. We pay x402 services ourselves and check they deliver, rank them on that evidence, price a plan before the agent spends, and hand back a verifiable receipt — under a session cap enforced before a dollar moves. 17 free tools to start: no API keys, no USDC, no wallet setup. Every call is session-tracked with a full receipt.
+> The trust layer for AI agents that pay per call. We pay x402 services ourselves and check they deliver, rank them on that evidence, price a plan before the agent spends, and hand back a verifiable receipt — under a session cap enforced before a dollar moves. 16 free tools to start: no API keys, no USDC, no wallet setup. Every call is session-tracked with a full receipt.
 
 AgentPay gives agents a wallet, a budget cap, and the awareness to spend it well. An agent can onboard with zero humans and zero funding in three calls: register, discover, call. Free tools cost $0 and need no funded wallet, yet every call still produces a receipt. Paid tools use x402: a 402 challenge, USDC settlement, retry with proof, verified on-chain. USDC on Base or Stellar — both the standard x402 `exact` scheme, so any standard client can pay (Stellar settles through the Built on Stellar facilitator with fees sponsored; Circle CCTP bridges USDC 1:1 between the two) — or sBTC / STX on Stacks from any Stacks x402 client. The AgentPay SDK adds a classic payment + memo path on Stellar.
 
@@ -867,7 +867,7 @@ Prompt to paste: Trading guardrail: before every Coinbase orders_create, call Ag
   (vet + pay the best x402 tool under budget) and agentpay-session (spend cap +
   receipts) skills into Claude Code, Codex, Droid, OpenCode, and other
   skills-CLI-compatible runtimes.
-- MCP server: npx @romudille/agentpay-mcp — keyless: 17 free tools + verified_route
+- MCP server: npx @romudille/agentpay-mcp — keyless: 16 free tools + verified_route
   preview. Wallet mode: set AGENTPAY_BASE_KEY (EVM key) + AGENTPAY_MAX_SPEND to
   settle paid tools in-place (gasless EIP-3009 on Base, hard session cap).
 {_remote_mcp_llms_line()}- npm: https://www.npmjs.com/package/@romudille/agentpay-mcp
@@ -1017,7 +1017,7 @@ ledger (<code>/ledger</code>) displays only the AgentPay flagship agent's own on
 <h2>Third parties</h2>
 <p>To fulfill a tool call, AgentPay forwards the necessary request parameters to upstream public
 data providers (including CoinGecko, Binance, Bybit, OKX, CoinMarketCap, Etherscan, DeFiLlama,
-GoPlus, Dune Analytics, alternative.me, Cointelegraph, Decrypt, and Jina) and to payment facilitators (Coinbase
+GoPlus, alternative.me, Cointelegraph, Decrypt, and Jina) and to payment facilitators (Coinbase
 CDP for Base; Stellar Horizon). Each has its own privacy policy. Usage and payment logs are stored
 with our database provider, Supabase. We do not sell data, and we do not use it for advertising.</p>
 

@@ -83,7 +83,6 @@ _TOOL_PURPOSE = {
     "yield_scanner":     "scan yield opportunities",
     "token_price":       "fetch a token price",
     "wallet_balance":    "check a wallet balance",
-    "dune_query":        "run an on-chain query",
     "session_create":    "open a spending session",
     "pre_trade_check":   "buy a trade-safety verdict",
     "verified_route":    "vet the marketplace before paying",

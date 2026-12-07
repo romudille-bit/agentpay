@@ -114,7 +114,7 @@ payment_payload = {
     # service_name ≤ 32 chars; tags ≤ 5 entries, each ≤ 32 chars.
     "resource": {
         "url":         SESSION_URL,
-        "description": "Open a budget-capped agent session. Pay $0.01 USDC once — get a session_id and access to 17 free crypto data tools.",
+        "description": "Open a budget-capped agent session. Pay $0.01 USDC once — get a session_id and access to 16 free crypto data tools.",
         "mimeType":    "application/json",
         "serviceName": "AgentPay",
         "tags":        ["ai-agents", "crypto", "defi", "session", "budget"],
@@ -127,7 +127,7 @@ payment_payload = {
         "payTo":             GATEWAY_ADDRESS,
         "maxTimeoutSeconds": 300,
         "resource":          SESSION_URL,
-        "description":       "Open a budget-capped agent session on AgentPay. Pay $0.01 USDC once — get a session_id, budget config, and access to 17 free crypto data tools.",
+        "description":       "Open a budget-capped agent session on AgentPay. Pay $0.01 USDC once — get a session_id, budget config, and access to 16 free crypto data tools.",
         "mimeType":          "application/json",
         "extra": {
             "name":                "USD Coin",

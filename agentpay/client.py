@@ -80,7 +80,7 @@ def quickstart(
 
     Registers an agent (mints a fresh wallet + session token via the free
     POST /v1/agent/register), and returns a ready, budget-capped Session. The
-    17 free tools work immediately on the minted wallet (free tools never settle
+    16 free tools work immediately on the minted wallet (free tools never settle
     on-chain, so no USDC is required).
 
         from agentpay import quickstart
