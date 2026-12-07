@@ -2105,4 +2105,7 @@ async def _fetch_verified_route(client: httpx.AsyncClient, params: dict) -> dict
         provider_map.remember(radar.providers_from_candidates(cands, need=need, source="sweep"))
     except Exception as e:  # pragma: no cover — never fail a paid call over telemetry
         logger.debug(f"[verified_route] provider_map remember skipped: {e}")
+    # Queue the pick for the prober, so what a buyer was sent to gets paid and tested.
+    from gateway.services import route_picks
+    route_picks.remember(need, result.get("recommendation"))
     return result

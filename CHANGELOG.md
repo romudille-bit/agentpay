@@ -14,6 +14,15 @@ project uses [Semantic Versioning](https://semver.org/).
   with those parameters. Unpaid calls still get the 402, which now carries
   the same suggestion. Classic Stellar payments keep the old defaults.
 
+### Changed (prober)
+- The prober pays the providers `verified_route` recommends: it buys one
+  pick per need each sweep (`PROBER_PICK_NEEDS`, "none" to turn off), reads
+  the picks paid calls returned in the last week from the gateway's gated
+  queue, and reads the ledger's recommendations from where they are stored.
+  A pick whose delivery is already confirmed is not probed again.
+- The gateway holds each paid `verified_route` pick (no payer) and writes
+  them in batches to `route_picks` (`db/migrations/route_picks.sql`).
+
 ### Changed (gateway, free tools)
 - `crypto_news` reads the Cointelegraph and Decrypt feeds (Reddit refuses
   the gateway). Headlines carry `title`, `url`, `source`, `published_at` and
