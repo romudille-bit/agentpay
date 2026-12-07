@@ -363,6 +363,7 @@ _NEVER_PICK_FLAGS = _NO_DELIVERY_FLAGS | {FLAG_FLEET_SHAPED, FLAG_SINGLE_PAYER_V
 MIN_PICK_PAYERS = 3
 MIN_PICK_QUALITY = 25
 PICK_MARGIN = 1.2
+DEFAULT_SURVIVORS = 10   # survivors[] in a paid verified_route answer unless all_survivors
 
 
 def _depth_age_days(row: dict) -> Optional[int]:
@@ -988,7 +989,8 @@ def verified_route_from_payloads(payloads: list[dict], need: str, budget: Decima
                                  depth: Optional[dict] = None,
                                  now: Optional[datetime] = None,
                                  source: str = "sweep",
-                                 snapshot_age_h: Optional[float] = None) -> dict:
+                                 snapshot_age_h: Optional[float] = None,
+                                 survivors_limit: Optional[int] = None) -> dict:
     """Assemble the paid verified_route result from swept Bazaar payloads. Pure.
 
     DISCOVER (merge+dedup many queries; `extra` = the catalog snapshot, live
@@ -998,6 +1000,9 @@ def verified_route_from_payloads(payloads: list[dict], need: str, budget: Decima
     outrank the catalog; usage × delivery ranks within the tier; empty tier
     falls back catalog-wide with `relevance_fallback`) → PICK only above the
     confidence floor, else `verdict: no_confident_pick` with the reason.
+
+    `survivors_limit` caps the returned list to the top of the pick's pool
+    (None = every real provider); the catalog counts always cover the full set.
     """
     merged = merge_resources(payloads)
     cands = filter_chain(parse_resources(merged), chain)
@@ -1034,6 +1039,7 @@ def verified_route_from_payloads(payloads: list[dict], need: str, budget: Decima
     rec_pub = _pub(rec, full=True) if rec else None
     if rec_pub:
         rec_pub["ready_to_pay"] = _ready_to_pay(rec)
+    listed = kept if survivors_limit is None else pool[:max(0, survivors_limit)]
 
     # per-network rail counts over the scanned catalog. Counted per
     # RAIL, not per listing (a dual-rail Base+Solana listing contributes to
@@ -1057,7 +1063,7 @@ def verified_route_from_payloads(payloads: list[dict], need: str, budget: Decima
         "verdict": "pick" if rec_pub else "no_confident_pick",
         **({"no_pick_reason": no_pick} if no_pick else {}),
         "recommendation": rec_pub,
-        "survivors": [_pub(s) for s in kept],
+        "survivors": [_pub(s) for s in listed],
         "catalog": {
             "source": source,
             **({"snapshot_age_h": round(snapshot_age_h, 1)} if snapshot_age_h is not None else {}),
@@ -1065,6 +1071,7 @@ def verified_route_from_payloads(payloads: list[dict], need: str, budget: Decima
             "after_vetting": len(survivors),
             "real_providers": len(kept),
             "need_relevant": len(relevant),
+            "survivors_returned": len(listed),
             "unique_wallets": stats["unique_wallets"],
             "sybil_collapsed": stats["sybil_collapsed"],
             "biggest_factory": stats["biggest_factory"],

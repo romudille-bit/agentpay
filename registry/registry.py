@@ -534,6 +534,11 @@ _TOOLS: dict[str, Tool] = {
                     "description": "Optional chain filter: 'base', 'arbitrum', 'arbitrum-stack'. Empty = all chains.",
                     "default": "",
                 },
+                "all_survivors": {
+                    "type": "boolean",
+                    "description": "Return every vetted provider instead of the top 10 that match the need. The full list is several MB — for code that parses it, not for a model's context.",
+                    "default": False,
+                },
             },
             "required": ["need"],
         },
@@ -542,7 +547,7 @@ _TOOLS: dict[str, Tool] = {
                   "find a real tool", "avoid scam tool", "best x402 tool", "trust score", "vetted route"],
         use_when="An agent is about to pay an unknown x402 tool and wants the real, used, non-sybil one under budget — not just the cheapest.",
         avoid_when="you already know which AgentPay tool you need — call it directly; you only want a free preview of the marketplace ranking — the MCP's free preview (verified_route_preview on the remote server). This call settles $0.01 on-chain.",
-        returns="recommendation (with ready_to_pay), survivors[] (each with typed evidence[]), catalog{scanned, real_providers, sybil_collapsed, biggest_factory}, vetting summary",
+        returns="recommendation (with ready_to_pay), survivors[] (top 10 matching the need, each with typed evidence[]; all_survivors=true for the full list), catalog{scanned, real_providers, need_relevant, survivors_returned, sybil_collapsed, biggest_factory}, vetting summary",
         response_example={
             "need": "dex pair liquidity",
             "chain": None,
@@ -563,6 +568,7 @@ _TOOLS: dict[str, Tool] = {
             },
             "survivors": [],
             "catalog": {"scanned": 117, "after_vetting": 114, "real_providers": 41,
+                        "need_relevant": 6, "survivors_returned": 6,
                         "unique_wallets": 38, "sybil_collapsed": 73,
                         "biggest_factory": {"pay_to": "0x2bb72231eed3", "listings": 72}},
             "vetting": "swept 17 queries → 117 listings → collapsed 73 sybil listings → 41 real providers",

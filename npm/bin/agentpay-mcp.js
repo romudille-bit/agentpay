@@ -301,8 +301,15 @@ function signerOf(payment) {
 
 const payerOf = (payment) => signerOf(payment) ?? AGENT_ADDRESS;
 
+// Indentation adds over half again to a large result; keep it for small ones only.
+const COMPACT_OVER = 8000;
+function resultText(value) {
+  const compact = JSON.stringify(value);
+  return compact.length > COMPACT_OVER ? compact : JSON.stringify(value, null, 2);
+}
+
 function paymentResult(payment, resp) {
-  return { content: [{ type: 'text', text: JSON.stringify(resp.result ?? resp, null, 2) }],
+  return { content: [{ type: 'text', text: resultText(resp.result ?? resp) }],
            _meta: { [META_PAYMENT_RESPONSE]: {
              success: true,
              transaction: resp.payment?.tx_hash ?? null,
@@ -1294,7 +1301,7 @@ async function callToolRequest(request) {
         throw new McpError(ErrorCode.InvalidParams, '`steps` is required and must be a non-empty array of tool names');
       }
       const result = await estimatePlanTool(steps, args.budget);
-      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      return { content: [{ type: 'text', text: resultText(result) }] };
     } catch (err) {
       if (err instanceof McpError) throw err;
       return {
@@ -1321,7 +1328,7 @@ async function callToolRequest(request) {
         ? await callTool('verified_route', { need, budget_usd: budget, ...(chain ? { chain } : {}) }, payment)
         : await verifiedRouteTool(need, budget, chain);
       if (result && result._meta?.[META_PAYMENT_RESPONSE]) return result;
-      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      return { content: [{ type: 'text', text: resultText(result) }] };
     } catch (err) {
       if (err instanceof McpError) throw err;
       if (err instanceof MissingInputsError) return err.result;
@@ -1349,7 +1356,7 @@ async function callToolRequest(request) {
         ...(await verifiedRouteTool(need, budget, '')),
         legacy_alias: 'route returns the free verified_route preview; call verified_route instead.',
       };
-      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      return { content: [{ type: 'text', text: resultText(result) }] };
     } catch (err) {
       if (err instanceof McpError) throw err;
       return {
@@ -1378,7 +1385,7 @@ async function callToolRequest(request) {
   try {
     const result = await callTool(name, args, payment);
     if (result && result._meta?.[META_PAYMENT_RESPONSE]) return result;
-    const text = JSON.stringify(result, null, 2);
+    const text = resultText(result);
     return { content: [{ type: 'text', text }] };
   } catch (err) {
     if (err instanceof McpError) throw err;

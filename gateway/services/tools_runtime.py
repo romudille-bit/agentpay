@@ -2011,6 +2011,8 @@ async def _fetch_verified_route(client: httpx.AsyncClient, params: dict) -> dict
         budget = Decimal(str(params.get("budget_usd", "1")))
     except (InvalidOperation, ValueError, TypeError):
         budget = Decimal("1")
+    # The full list is thousands of providers (megabytes); opt-in only.
+    all_survivors = str(params.get("all_survivors", "")).strip().lower() in ("true", "1", "yes")
 
     # The catalog snapshot is the candidate set; the live sweep is a top-up for
     # listings newer than it (need + the agent's topical terms, same tokenizer
@@ -2034,7 +2036,8 @@ async def _fetch_verified_route(client: httpx.AsyncClient, params: dict) -> dict
     result = radar.verified_route_from_payloads(
         payloads, need=need, budget=budget, chain=chain, scores=scores, depth=depth,
         extra=catalog, source="catalog+sweep" if catalog is not None else "sweep",
-        snapshot_age_h=catalog_cache.age_hours() if catalog is not None else None)
+        snapshot_age_h=catalog_cache.age_hours() if catalog is not None else None,
+        survivors_limit=None if all_survivors else radar.DEFAULT_SURVIVORS)
     # keep what the sweep resolved (payTo → host/URLs/need) for the
     # map — held in memory, written by the rollup flush, never from here.
     try:
