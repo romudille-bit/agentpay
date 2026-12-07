@@ -37,8 +37,6 @@ project uses [Semantic Versioning](https://semver.org/).
 - `/tools` serves `returns`, `use_when`, `avoid_when`, `triggers` and the
   response example from the registry, not from a stored older copy.
 
-### Changed (MCP server, unreleased)
-- A gateway result that is an `error` object is returned with `isError`.
 
 ### Changed (gateway, `verified_route`)
 - `survivors` holds the top 10 providers that match the need instead of
@@ -47,8 +45,9 @@ project uses [Semantic Versioning](https://semver.org/).
   says how many came back; the other `catalog` counts still cover the whole
   catalog.
 
-### Changed (MCP server, unreleased)
+### Changed (MCP server 2.9.3)
 - Results over 8 KB are returned as compact JSON instead of indented.
+- A gateway result that is an `error` object is returned with `isError`.
 
 ### Fixed (MCP server 2.9.2)
 - A Stacks payment the gateway refuses before settling (any 4xx) releases
