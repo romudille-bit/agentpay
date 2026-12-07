@@ -167,6 +167,11 @@ class TestFreeIntelHelpers:
         assert ns["net_sentiment"] == "bullish"
         assert ns["top_headline"] == "TOP"
 
+    def test_news_summary_without_sentiment_reports_none(self):
+        ns = news_summary({"headlines": [{"title": "newest"}, {"title": "older"}]})
+        assert ns["count"] == 2 and ns["net_sentiment"] is None
+        assert ns["top_headline"] == "newest"
+
     def test_news_summary_empty(self):
         assert news_summary({"headlines": []}) is None
         assert news_summary(None) is None

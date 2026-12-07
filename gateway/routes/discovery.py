@@ -1017,7 +1017,7 @@ ledger (<code>/ledger</code>) displays only the AgentPay flagship agent's own on
 <h2>Third parties</h2>
 <p>To fulfill a tool call, AgentPay forwards the necessary request parameters to upstream public
 data providers (including CoinGecko, Binance, Bybit, OKX, CoinMarketCap, Etherscan, DeFiLlama,
-GoPlus, Dune Analytics, alternative.me, Reddit, and Jina) and to payment facilitators (Coinbase
+GoPlus, Dune Analytics, alternative.me, Cointelegraph, Decrypt, and Jina) and to payment facilitators (Coinbase
 CDP for Base; Stellar Horizon). Each has its own privacy policy. Usage and payment logs are stored
 with our database provider, Supabase. We do not sell data, and we do not use it for advertising.</p>
 

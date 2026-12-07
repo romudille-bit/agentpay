@@ -14,6 +14,23 @@ project uses [Semantic Versioning](https://semver.org/).
   with those parameters. Unpaid calls still get the 402, which now carries
   the same suggestion. Classic Stellar payments keep the old defaults.
 
+### Changed (gateway, free tools)
+- `crypto_news` reads the Cointelegraph and Decrypt feeds (Reddit refuses
+  the gateway). Headlines carry `title`, `url`, `source`, `published_at` and
+  `summary`; `sentiment`, `score` and the `filter` parameter are gone.
+  `matched: false` means no headline named the tokens asked for.
+- `web_search` needs `JINA_API_KEY` on the gateway (Jina Search no longer
+  answers without one) and says so when it is missing. `url_reader` sends
+  the key when set.
+- CoinGecko prices are cached for a minute and retried once on a 429.
+- `whale_activity` answers with an error when it has no price, instead of
+  an unfiltered list.
+- `/tools` serves `returns`, `use_when`, `avoid_when`, `triggers` and the
+  response example from the registry, not from a stored older copy.
+
+### Changed (MCP server, unreleased)
+- A gateway result that is an `error` object is returned with `isError`.
+
 ### Changed (gateway, `verified_route`)
 - `survivors` holds the top 10 providers that match the need instead of
   every vetted provider (the full list had grown to about 2.3 MB). Pass

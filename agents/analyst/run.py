@@ -231,9 +231,11 @@ def news_summary(news: dict | None) -> dict | None:
     headlines = (news or {}).get("headlines") or []
     if not headlines:
         return None
+    # Publisher feeds carry no sentiment or score: then the first headline is the newest.
+    rated = any(h.get("sentiment") for h in headlines)
     bull = sum(1 for h in headlines if h.get("sentiment") == "bullish")
     bear = sum(1 for h in headlines if h.get("sentiment") == "bearish")
-    net = "bullish" if bull > bear else "bearish" if bear > bull else "mixed"
+    net = ("bullish" if bull > bear else "bearish" if bear > bull else "mixed") if rated else None
     top = max(headlines, key=lambda h: h.get("score") or 0).get("title")
     return {"count": len(headlines), "net_sentiment": net,
             "bullish": bull, "bearish": bear, "top_headline": top}
@@ -257,7 +259,8 @@ def context_line(news: dict | None, gas: dict | None, tvl: dict | list | None) -
     parts: list[str] = []
     ns = news_summary(news)
     if ns:
-        parts.append(f"{ns['count']} headlines (net {ns['net_sentiment']})")
+        net = f" (net {ns['net_sentiment']})" if ns["net_sentiment"] else ""
+        parts.append(f"{ns['count']} headlines{net}")
     if gas and gas.get("standard_gwei") is not None:
         parts.append(f"ETH gas {gas['standard_gwei']} gwei")
     total = _tvl_total(tvl)

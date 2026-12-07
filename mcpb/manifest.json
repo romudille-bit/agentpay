@@ -91,7 +91,7 @@
     },
     {
       "name": "crypto_news",
-      "description": "Crypto headlines (Reddit r/CryptoCurrency)."
+      "description": "Crypto headlines (Cointelegraph, Decrypt)."
     },
     {
       "name": "dune_query",

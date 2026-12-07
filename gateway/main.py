@@ -499,11 +499,8 @@ async def _hydrate_tools_from_supabase() -> None:
         # by the broad except below and logged as a misleading "Supabase
         # unavailable" warning.
         from registry.registry import _TOOLS as _SEED
-        # Supabase rows can be partial. Fall back to the in-memory seed for
-        # any discovery field the Supabase row left empty, making
-        # registry.py the source of truth for discovery hints and Supabase
-        # an override layer. An intentionally empty value in Supabase
-        # (e.g. triggers=[]) is therefore shadowed by the seed.
+        # registry.py is the source of truth for a seeded tool's contract and
+        # discovery hints; its Supabase row supplies the operational columns.
         sb_names = {t.name for t in tools}
         for t in tools:
             if t.name not in _SEED:
@@ -517,11 +514,11 @@ async def _hydrate_tools_from_supabase() -> None:
             # them. A Supabase row keeps only the operational columns.
             if seed.description:            t.description = seed.description
             if seed.parameters:             t.parameters = seed.parameters
-            if t.response_example is None: t.response_example = seed.response_example
-            if not t.triggers:              t.triggers = seed.triggers
-            if not t.use_when:              t.use_when = seed.use_when
-            if not t.avoid_when:            t.avoid_when = seed.avoid_when
-            if not t.returns:               t.returns = seed.returns
+            if seed.response_example is not None: t.response_example = seed.response_example
+            if seed.triggers:               t.triggers = seed.triggers
+            if seed.use_when:               t.use_when = seed.use_when
+            if seed.avoid_when:             t.avoid_when = seed.avoid_when
+            if seed.returns:                t.returns = seed.returns
             # The endpoint is the one discovery field a buyer can't
             # reconstruct: path shapes vary (/v1/session/create, not
             # /tools/<name>/call), so a blank Supabase column must not
