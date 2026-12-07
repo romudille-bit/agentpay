@@ -10,6 +10,8 @@ import json
 import pathlib
 from decimal import Decimal
 
+import pytest
+
 from gateway import radar
 
 
@@ -587,3 +589,48 @@ def test_the_nov7_shape_fails_the_floor_not_the_margin():
     out = _vr(payload)
     assert out["verdict"] == "no_confident_pick"
     assert "below the floor" in out["no_pick_reason"]
+
+
+def test_survivors_limit_caps_the_list_not_the_counts():
+    """The default paid answer lists the top of the need-matching pool; the
+    catalog counts still describe everything that was vetted."""
+    payload = {"resources": [
+        _res(f"Dex {i}", f"https://d{i}.x/dex/pool", "0x" + f"{i:02x}" * 20,
+             payers=200 - i, calls=900 - i) for i in range(1, 15)
+    ] + [_res("Agent Email", "https://mail.x/send", "0x" + "ee" * 20, payers=500, calls=5000)]}
+    full = _vr(payload, need="dex pool")
+    capped = _vr(payload, need="dex pool", survivors_limit=radar.DEFAULT_SURVIVORS)
+    assert len(full["survivors"]) == 15
+    assert len(capped["survivors"]) == 10
+    assert all(s["matches_need"] for s in capped["survivors"])        # the off-need giant is not listed
+    assert [s["url"] for s in capped["survivors"]] == [s["url"] for s in full["survivors"][:10]]
+    assert capped["recommendation"] == full["recommendation"]
+    assert capped["catalog"]["real_providers"] == 15
+    assert capped["catalog"]["need_relevant"] == 14
+    assert capped["catalog"]["survivors_returned"] == 10
+
+
+@pytest.mark.parametrize("params,expected", [
+    ({}, 10), ({"all_survivors": True}, 15), ({"all_survivors": "true"}, 15),
+    ({"all_survivors": False}, 10),
+])
+def test_paid_tool_lists_ten_unless_all_survivors(monkeypatch, params, expected):
+    import asyncio
+
+    from gateway.services import supabase, tools_runtime
+    payload = {"resources": [
+        _res(f"Dex {i}", f"https://d{i}.x/dex/pool", "0x" + f"{i:02x}" * 20,
+             payers=200 - i, calls=900 - i) for i in range(1, 16)]}
+
+    async def _sweep(client, queries):
+        return [payload]
+
+    async def _none():
+        return {}
+    monkeypatch.setattr(tools_runtime, "_sweep_bazaar", _sweep)
+    monkeypatch.setattr(tools_runtime.settings, "BAZAAR_CATALOG_CACHE", False)
+    monkeypatch.setattr(supabase, "fetch_service_scores", _none)
+    monkeypatch.setattr(supabase, "fetch_provider_depth", _none)
+    out = asyncio.run(tools_runtime._fetch_verified_route(None, {"need": "dex pool", **params}))
+    assert len(out["survivors"]) == expected
+    assert out["catalog"]["real_providers"] == 15

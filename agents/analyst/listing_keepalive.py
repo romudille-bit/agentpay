@@ -132,10 +132,17 @@ def last_called_at(payload: dict,
         url = res if isinstance(res, str) else (res or {}).get("url", "")
         if url.rstrip("/") != want:
             continue
-        raw = row.get("lastCalledAt")
-        if raw is None and isinstance(res, dict):
-            raw = res.get("lastCalledAt")
-        return _parse_ts(raw)
+        # Bazaar puts the timestamp at row.quality.lastCalledAt (checked
+        # 2026-12-07); row.lastUpdated carries the same moment. Take the first
+        # one that parses, so a renamed or moved field degrades to "unknown".
+        quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
+        nested = res if isinstance(res, dict) else {}
+        for raw in (quality.get("lastCalledAt"), row.get("lastCalledAt"),
+                    nested.get("lastCalledAt"), row.get("lastUpdated")):
+            seen = _parse_ts(raw)
+            if seen is not None:
+                return seen
+        return None
     return None
 
 

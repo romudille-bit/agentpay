@@ -14,6 +14,16 @@ project uses [Semantic Versioning](https://semver.org/).
   with those parameters. Unpaid calls still get the 402, which now carries
   the same suggestion. Classic Stellar payments keep the old defaults.
 
+### Changed (gateway, `verified_route`)
+- `survivors` holds the top 10 providers that match the need instead of
+  every vetted provider (the full list had grown to about 2.3 MB). Pass
+  `all_survivors: true` for the full list. `catalog.survivors_returned`
+  says how many came back; the other `catalog` counts still cover the whole
+  catalog.
+
+### Changed (MCP server, unreleased)
+- Results over 8 KB are returned as compact JSON instead of indented.
+
 ### Fixed (MCP server 2.9.2)
 - A Stacks payment the gateway refuses before settling (any 4xx) releases
   its nonce and the booked spend once the chain confirms it never went out.
