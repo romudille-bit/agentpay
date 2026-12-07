@@ -12,15 +12,6 @@ export default defineRailway(() => {
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 3 },
     replicas: { "europe-west4-drams3a": 1 },
   });
-  const duneTool = service("dune-tool", {
-    // Offline service. Settings from tools/railway.toml, not the gateway's.
-    build: { builder: "NIXPACKS" },
-    start: "uvicorn dune_tool:app --host 0.0.0.0 --port $PORT",
-    healthcheck: "/health",
-    healthcheckTimeout: 30,
-    deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 3 },
-    replicas: { "asia-southeast1-eqsg3a": 1 },
-  });
   const gateway = service("gateway", {
     source: agentpay,
     build: { buildEnvironment: "V3", builder: "NIXPACKS" },
@@ -57,6 +48,6 @@ export default defineRailway(() => {
 
   return project("agentpay", {
     variables: { managed: false },
-    resources: [gatewayTestnet, duneTool, gateway, prober, analyst, mcp],
+    resources: [gatewayTestnet, gateway, prober, analyst, mcp],
   });
 });
