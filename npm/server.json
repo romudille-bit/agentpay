@@ -14,12 +14,12 @@
       "mimeType": "image/svg+xml"
     }
   ],
-  "version": "2.9.2",
+  "version": "2.9.3",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@romudille/agentpay-mcp",
-      "version": "2.9.2",
+      "version": "2.9.3",
       "transport": {
         "type": "stdio"
       },
