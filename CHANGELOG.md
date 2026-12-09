@@ -8,8 +8,10 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [0.5.3] — 2026-12-07
 
-Also MCP server 2.9.4: package description and keywords name Stacks and
-`verified_route`; no behaviour change from 2.9.3.
+Also MCP server 2.9.4: the stdio server tells the client when the gateway's
+tool list changes (`notifications/tools/list_changed`), so a removed tool
+stops being offered without a restart. Package description and keywords name
+Stacks and `verified_route`.
 
 ### Added (SDK)
 - `Session.call(url, method="GET")` calls an x402 URL with GET straight away,

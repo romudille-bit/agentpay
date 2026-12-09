@@ -642,6 +642,8 @@ test('the tool list is refreshed after its TTL, so a gateway deploy reaches a ru
   const names = (r) => (r?.result?.tools || []).map((t) => t.name);
   assert.ok(names(first).includes('old_tool'));
   assert.ok(names(second).includes('new_tool') && !names(second).includes('old_tool'));
+  // The client is told to list again, without having asked.
+  assert.ok(parse(out).some((m) => m.method === 'notifications/tools/list_changed'));
 });
 
 // ── a refusal before settlement must not keep the Stacks nonce ──────────────
