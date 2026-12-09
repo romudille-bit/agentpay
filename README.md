@@ -68,7 +68,7 @@ Every call is session-tracked, and the cap is enforced **before** any payment is
 
 ---
 
-## 22 Tools (17 Free + 5 Paid)
+## 21 Tools (16 Free + 5 Paid)
 
 Every call is session-tracked — you get a receipt showing every tool called, every cost, and every timestamp.
 
@@ -414,22 +414,25 @@ print(r.data["verdict"], r.tx)      # verdict + the sbtc-token::transfer txid
 
 | Directory | Status |
 |-----------|--------|
-| [PyPI](https://pypi.org/project/agentpay-x402/) | ✅ agentpay-x402 |
-| [x402scout](https://x402scout.com) | ✅ indexed, health-checked every 15min |
-| [Glama MCP](https://glama.ai/mcp/servers/romudille-bit/agentpay) | ✅ listed |
-| [xpaysh/awesome-x402](https://github.com/xpaysh/awesome-x402) | ✅ listed (list dormant since Nov 2025) |
-| [Merit-Systems/awesome-agentic-commerce](https://github.com/Merit-Systems/awesome-agentic-commerce/pull/712) | ⏳ PR #712 open since 2026-09-16 |
-| [npm](https://www.npmjs.com/package/@romudille/agentpay-mcp) | ✅ @romudille/agentpay-mcp |
-| [skills CLI](https://github.com/vercel-labs/skills) | ✅ `npx skills add romudille-bit/agentpay` |
-| [402index.io](https://402index.io) | ✅ domain verified, 17 tools synced |
-| [x402-list.com](https://x402-list.com/services/agentpay) | ✅ listed 2026-09-07 — paid endpoints, 14/14 x402 compliance, measured (never self-attested) score |
-| Coinbase Bazaar | ✅ indexed via REST — `session_create`, `pre_trade_check`, `verified_route` (Base). ⚠️ NOT in the curated set: invisible on the MCP `search_resources` default |
-| Claude Code plugin | ✅ `/plugin marketplace add romudille-bit/agentpay` |
-| [MCP Registry](https://registry.modelcontextprotocol.io) | ✅ `io.github.romudille-bit/agentpay` v2.4.3 (official) |
-| [402audit](https://402audit.com) | ✅ audited — score 100, verdict "proprietary" |
-| [signal402](https://signal402.com) | ✅ auto-indexed from Bazaar (6h refresh) |
-| [x402.fuchss.app](https://x402.fuchss.app/provider/agentpay.tools) | ✅ listed — grade recovering since the 402-body fix |
-| ~~xpay.tools~~ | dropped — redundant with Bazaar (SPA mirror) |
+| [npm](https://www.npmjs.com/package/@romudille/agentpay-mcp) | `@romudille/agentpay-mcp` |
+| [PyPI](https://pypi.org/project/agentpay-x402/) | `agentpay-x402` |
+| [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.romudille-bit/agentpay) | `io.github.romudille-bit/agentpay`, with the remote `https://agentpay.tools/mcp` |
+| [Glama](https://glama.ai/mcp/servers/romudille-bit/agentpay) | listed |
+| [mcptry](https://mcptry.com/servers/io.github.romudille-bit/agentpay) | listed, claimed |
+| [Wellknown](https://wellknown.network/agents/romudille-bit-agentpay) | listed, claimed |
+| [MCP Marketplace](https://mcp-marketplace.io/server/io-github-romudille-bit-agentpay) | listed |
+| [mcprush](https://mcprush.com/romudille-bit/agentpay-mcp) | listed, claimed |
+| Coinbase Bazaar | paid tools indexed on Base ([search](https://api.cdp.coinbase.com/platform/v2/x402/discovery/search?query=agentpay)) |
+| [x402scan](https://www.x402scan.com/server/156586b3-868d-42c6-ab42-5298bf2bbde2) | listed |
+| [x402-list.com](https://x402-list.com/services/agentpay) | listed, with a measured score |
+| [x402-trust.com](https://x402-trust.com/search?q=agentpay.tools) | provider verified |
+| [402index.io](https://402index.io) | domain verified, tools synced |
+| [Agentic.Market](https://api.agentic.market/v1/services/agentpay-tools) | paid endpoints listed |
+| [Agensi](https://www.agensi.io/skills/agentpay-route-vet-an-x402-api-before-you-pay-it) | `agentpay-route` skill |
+| [skills CLI](https://github.com/vercel-labs/skills) | `npx skills add romudille-bit/agentpay` |
+| Claude Code plugin | `/plugin marketplace add romudille-bit/agentpay` |
+| [awesome-stellar-ai](https://github.com/trionlabs/awesome-stellar-ai) | listed |
+| [awesome-agentic-commerce](https://github.com/Merit-Systems/awesome-agentic-commerce/pull/712) | pull request open |
 
 **Agent-readable endpoints:**
 

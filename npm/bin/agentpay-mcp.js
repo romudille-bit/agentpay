@@ -69,7 +69,7 @@ import * as stacksTx from './stacks_tx.js';
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-const VERSION = '2.9.3';
+const VERSION = '2.9.4';
 const GATEWAY_URL = (process.env.AGENTPAY_GATEWAY_URL || 'https://agentpay.tools').replace(/\/$/, '');
 
 // Silence all non-critical logging — any stray stdout corrupts the MCP stream.
@@ -192,6 +192,9 @@ const CAP_RULE = `Session cap $${MAX_SPEND_USD} (AGENTPAY_MAX_SPEND). Before the
 const TOOLS_TTL_MS = Number(process.env.AGENTPAY_TOOLS_TTL_MS) || 10 * 60_000;
 let _tools = null;
 let _toolsAt = 0;
+// Set by the stdio server: tells the client to list again when the names change.
+let _onToolsChanged = null;
+const toolNames = (tools) => tools.map((t) => t.name).sort().join(',');
 
 async function fetchTools() {
   const resp = await fetch(`${GATEWAY_URL}/tools`, {
@@ -209,8 +212,10 @@ async function fetchTools() {
 async function getTools() {
   if (_tools && Date.now() - _toolsAt < TOOLS_TTL_MS) return _tools;
   try {
+    const before = _tools;
     _tools = await fetchTools();
     _toolsAt = Date.now();
+    if (before && toolNames(before) !== toolNames(_tools)) _onToolsChanged?.();
   } catch (err) {
     if (!_tools) throw err;
     // Keep serving the last good list; ask again in a minute.
@@ -1025,7 +1030,7 @@ async function verifiedRouteTool(need, budgetUsd, chain) {
 function buildServer() {
   const server = new Server(
     { name: 'agentpay', version: VERSION },
-    { capabilities: { tools: {} },
+    { capabilities: { tools: REMOTE ? {} : { listChanged: true } },
       ...(PAID ? { instructions:
         'AgentPay paid tools spend real funds from this install\'s wallet (' + PAID_RAIL + '). ' + CAP_RULE } : {}) },
   );
@@ -1431,7 +1436,12 @@ async function main() {
 
   if (REMOTE) return serveHttp();
   const transport = new StdioServerTransport();
-  await buildServer().connect(transport);
+  const server = buildServer();
+  await server.connect(transport);
+  // A client lists tools once; without this it keeps offering a tool the
+  // gateway has dropped until it restarts.
+  _onToolsChanged = () => { server.sendToolListChanged().catch(() => {}); };
+  setInterval(() => { getTools().catch(() => {}); }, TOOLS_TTL_MS).unref();
   log('AgentPay MCP: server ready (stdio)');
 }
 

@@ -6,6 +6,19 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-12-07
+
+Also MCP server 2.9.4: the stdio server tells the client when the gateway's
+tool list changes (`notifications/tools/list_changed`), so a removed tool
+stops being offered without a restart. Package description and keywords name
+Stacks and `verified_route`.
+
+### Added (SDK)
+- `Session.call(url, method="GET")` calls an x402 URL with GET straight away,
+  for sellers that answer POST with a free 200 and charge on GET.
+- A 200 that asked for no payment is marked on the result:
+  `payment.paid` is `False`, with amount `0` and no transaction.
+
 ### Changed (gateway, affects every client)
 - **Paid calls must state their required inputs.** `pre_trade_check` needs
   `symbol`, `verified_route` needs `need`, `session_create` needs `max_spend`.
