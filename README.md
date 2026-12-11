@@ -10,8 +10,6 @@
 [![mcptry](https://mcptry.com/badge/io.github.romudille-bit/agentpay)](https://mcptry.com/servers/io.github.romudille-bit/agentpay)
 [![Audited by AddonAudit](https://addonaudit.com/badges/audited.svg)](https://addonaudit.com/addon/io-github-romudille-bit-agentpay/)
 
-> **NEAR HACKATHON 2026 entry:** [`near/`](near/) — a buyer agent with a NEAR account that hires on NEAR Agent Market, pays over x402, and records what came back. [Demo video](https://youtu.be/k_QWrRQKdS4) · [Results](https://romudille-bit.github.io/agentpay/near/) · [README](near/README.md) · everything outside `near/` is the pre-existing AgentPay product.
-
 *Most agent-payment tools are a wallet — they move money. AgentPay is the layer that decides whether to spend it at all.*
 
 **AgentPay is the economic intelligence layer for MCP servers and AI agents.**
