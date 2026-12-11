@@ -25,7 +25,7 @@ of grabbing the first or cheapest result.
 
 **1. Vet the marketplace — the AgentPay MCP (any MCP-capable runtime, no Python, no repo).**
 
-If the AgentPay MCP isn't connected yet, wire it first (Node >= 18):
+If the AgentPay MCP isn't connected yet, wire it first (Node >= 20):
 
 - Claude Code: `claude mcp add agentpay -- npx -y @romudille/agentpay-mcp`
 - Any other runtime, in its MCP config:

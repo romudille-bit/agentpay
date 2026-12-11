@@ -4,7 +4,7 @@
  *
  * Exposes AgentPay's 16 free tools as MCP tools via stdio transport,
  * plus `verified_route` / `route` for buyer-side x402 marketplace routing.
- * No Python, no repo checkout — runs anywhere with Node ≥ 18.
+ * No Python, no repo checkout — runs anywhere with Node ≥ 20.
  *
  * x402 free-flow (mirrors agentpay/_client.py):
  *   1. POST /tools/{name}/call → 402 with payment_id, amount_usdc = "0"
@@ -69,7 +69,7 @@ import * as stacksTx from './stacks_tx.js';
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-const VERSION = '2.9.4';
+const VERSION = '2.9.5';
 const GATEWAY_URL = (process.env.AGENTPAY_GATEWAY_URL || 'https://agentpay.tools').replace(/\/$/, '');
 
 // Silence all non-critical logging — any stray stdout corrupts the MCP stream.

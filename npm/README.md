@@ -5,7 +5,7 @@ they move money. AgentPay is the layer that decides whether to spend it at all: 
 budget cap enforced at the payment layer, cost awareness before every call, and a
 verifiable receipt after.
 
-Self-contained Node MCP server (Node ≥ 18). No Python, no repo, no wallet, no API keys.
+Self-contained Node MCP server (Node ≥ 20). No Python, no repo, no wallet, no API keys.
 16 free tools work out of the box, plus **`verified_route`** — a keyless buyer-side *trust
 preview* that vets the x402 marketplace (sweep → drop stubs & sybil factories → rank by real
 unique-payer usage) and names the real, used provider for your need. It withholds the

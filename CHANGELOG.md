@@ -6,6 +6,10 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+MCP server 2.9.5: dependencies updated to clear every open `npm audit`
+advisory (`@modelcontextprotocol/sdk` 1.32.2, `express` 5.2 and their
+transitive packages). The package now requires Node 20 or newer.
+
 ## [0.5.3] — 2026-12-07
 
 Also MCP server 2.9.4: the stdio server tells the client when the gateway's
