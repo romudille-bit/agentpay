@@ -708,7 +708,7 @@ Every paid call returns a verifiable on-chain receipt (see `/ledger`).
 
 ## MCP
 
-    npx @romudille/agentpay-mcp             # keyless, Node >= 18
+    npx @romudille/agentpay-mcp             # keyless, Node >= 20
 
 ## Machine-readable surfaces
 
@@ -728,7 +728,7 @@ async def auth_md():
 
 
 # In lockstep with npm/package.json (tests/test_mcp_versions.py).
-MCP_SERVER_VERSION = "2.9.4"
+MCP_SERVER_VERSION = "2.9.5"
 
 
 @router.get("/.well-known/mcp/server-card.json", response_class=JSONResponse)
@@ -740,7 +740,7 @@ async def mcp_server_card():
               "note": ("keyless: free tools, verified_route_preview, estimate_plan; "
                        "priced tools answer x402 PaymentRequired, payable in-band")}
     stdio = {"type": "stdio", "command": "npx", "args": ["-y", "@romudille/agentpay-mcp"],
-             "runtime": "node>=18",
+             "runtime": "node>=20",
              "note": "wallet mode via AGENTPAY_ENABLE_PAID / AGENTPAY_BASE_KEY settles paid tools"}
     return JSONResponse(content={
         "serverInfo": {"name": "agentpay-mcp", "version": MCP_SERVER_VERSION},
