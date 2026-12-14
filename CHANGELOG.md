@@ -10,6 +10,12 @@ MCP server 2.9.5: dependencies updated to clear every open `npm audit`
 advisory (`@modelcontextprotocol/sdk` 1.32.2, `express` 5.2 and their
 transitive packages). The package now requires Node 20 or newer.
 
+MCP server (not yet released): a Stacks wallet that cannot cover a paid call
+is caught before anything is signed. With `AGENTPAY_PREFER_CHAIN` unset the
+call settles on Base instead; with it set to `stacks` the call is refused with
+a funding hint. A Stacks payment that was mined and aborted is reported as
+such, where the message used to say nothing was broadcast.
+
 ## [0.5.3] — 2026-12-07
 
 Also MCP server 2.9.4: the stdio server tells the client when the gateway's

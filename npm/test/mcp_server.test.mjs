@@ -562,6 +562,102 @@ test('with a Stacks key and a Base-only 402, the call settles on Base', async ()
   assert.match(stderr, /offers no Stacks option — settling on Base/);
 });
 
+// ── an underfunded Stacks wallet is caught before anything is signed ─────────
+
+const SBTC_TESTNET = 'SN3VMHXEN64ZZF71JQ5VESXDWTR301XTTXGF4J8F1.sbtc-token::sbtc-token';
+const bothRails = () => ({ ...stacksChallenge(),
+  payment_options: { ...stacksChallenge().payment_options, ...challenge().payment_options } });
+
+/** Routes for the pre-check tests: a balances read worth `sats`, a 402 from `make402`. */
+function balanceRoutes(sats, make402, onSettle) {
+  return (req) => {
+    if (req.url === '/tools') return { json: toolsList };
+    if (req.url.endsWith('/balances')) {
+      return { json: { fungible_tokens: sats === null ? {} : { [SBTC_TESTNET]: { balance: String(sats) } } } };
+    }
+    if (req.url.startsWith('/v2/accounts/')) return { json: { nonce: 4, balance: '0x0' } };
+    if (req.headers['payment-signature']) return onSettle(req);
+    return { status: 402, json: make402() };
+  };
+}
+const baseSettled = () => ({ json: { result: { ok: true }, payment: { tx_hash: '0x' + 'ee'.repeat(32), network: 'base-mainnet' } } });
+
+test('a Stacks wallet short of sBTC hands the call to Base before signing a Stacks tx', async () => {
+  const g = await fakeGateway(balanceRoutes(2, bothRails, baseSettled));
+  const { replies, stderr } = await callOnce(g.url, { env: stacksEnv(g.url) });
+  g.server.close();
+  const out = JSON.parse(textOf(replies[0]));
+  assert.equal(out.receipt.network, 'base-mainnet');
+  assert.equal(out.receipt.session_spent_usd, '0.01');
+  const paid = g.seen.filter((r) => r.headers['payment-signature']);
+  assert.equal(paid.length, 1);
+  assert.equal(decodeHeader(paid[0]).payload.signedTransaction, undefined);   // no Stacks tx left the process
+  assert.match(stderr, /Stacks wallet holds 2 sats of sBTC, 'pre_trade_check' costs 10 — settling on Base instead/);
+  assert.doesNotMatch(stderr, /offers no Stacks option/);
+});
+
+test('a wallet that never held sBTC counts as empty', async () => {
+  const g = await fakeGateway(balanceRoutes(null, bothRails, baseSettled));
+  const { replies } = await callOnce(g.url, { env: stacksEnv(g.url) });
+  g.server.close();
+  assert.equal(JSON.parse(textOf(replies[0])).receipt.network, 'base-mainnet');
+});
+
+test('AGENTPAY_PREFER_CHAIN=stacks refuses a short wallet instead of moving to Base', async () => {
+  const g = await fakeGateway(balanceRoutes(2, bothRails, baseSettled));
+  const { replies } = await callOnce(g.url, { env: stacksEnv(g.url, { AGENTPAY_PREFER_CHAIN: 'stacks' }), calls: 2 });
+  g.server.close();
+  const text = textOf(replies[0]);
+  assert.match(text, /holds 2 sats of sBTC and this call costs 10; nothing was signed, the cap is unchanged/);
+  assert.match(text, /AGENTPAY_PREFER_CHAIN=stacks is set, so Base is not used/);
+  assert.match(text, new RegExp(`fund ${STACKS_ADDR} with sBTC`));
+  assert.equal(g.seen.filter((r) => r.headers['payment-signature']).length, 0);
+  assert.match(textOf(replies[1]), /nothing was signed/);   // and the cap was not touched: same refusal again
+});
+
+test('a short Stacks wallet with no Base option refuses without signing', async () => {
+  const g = await fakeGateway(balanceRoutes(0, stacksChallenge, baseSettled));
+  const { replies } = await callOnce(g.url, { env: stacksEnv(g.url) });
+  g.server.close();
+  assert.match(textOf(replies[0]), /holds 0 sats of sBTC and this call costs 10; nothing was signed/);
+  assert.doesNotMatch(textOf(replies[0]), /AGENTPAY_PREFER_CHAIN/);
+  assert.equal(g.seen.filter((r) => r.headers['payment-signature']).length, 0);
+});
+
+test('a funded Stacks wallet still settles on Stacks when Base is offered too', async () => {
+  const g = await fakeGateway(balanceRoutes(10, bothRails,
+    () => ({ json: { result: { ok: true }, payment: { tx_hash: RELAYED, network: 'stacks-testnet' } } })));
+  const { replies } = await callOnce(g.url, { env: stacksEnv(g.url) });
+  g.server.close();
+  assert.equal(JSON.parse(textOf(replies[0])).receipt.network, 'stacks-testnet');
+});
+
+test('a balance read that fails does not block the Stacks payment', async () => {
+  const g = await fakeGateway((req) => {
+    if (req.url.endsWith('/balances')) return { status: 503, json: {} };
+    return stacksRoutes(() => ({ json: { result: { ok: true }, payment: { tx_hash: RELAYED, network: 'stacks-testnet' } } }))(req);
+  });
+  const { replies } = await callOnce(g.url, { env: stacksEnv(g.url) });
+  g.server.close();
+  assert.equal(JSON.parse(textOf(replies[0])).receipt.network, 'stacks-testnet');
+});
+
+test('a Stacks payment mined and aborted says so, gives the cap back and names the wallet to fund', async () => {
+  const g = await fakeGateway((req) => {
+    if (req.url === '/tools') return { json: toolsList };
+    if (req.url.startsWith('/v2/accounts/')) return { json: { nonce: 4, balance: '0x0' } };
+    if (req.url.includes('/transactions?')) return { json: { results: [{ nonce: 4, tx_status: 'abort_by_post_condition' }] } };
+    if (req.url.startsWith('/extended/v1/address/')) return { json: { results: [] } };
+    if (req.headers['payment-signature']) return { status: 402, json: { payment_status: 'rejected', error_reason: 'abort_by_post_condition' } };
+    return { status: 402, json: stacksChallenge() };
+  });
+  const { replies } = await callOnce(g.url, { env: stacksEnv(g.url) });
+  g.server.close();
+  const text = textOf(replies[0]);
+  assert.match(text, /rejected \(abort_by_post_condition\); the transaction was mined and aborted, no sBTC moved, the cap is unchanged/);
+  assert.match(text, new RegExp(`fund ${STACKS_ADDR} with sBTC`));
+});
+
 // ── required inputs and tool-list refresh ───────────────────────────────────
 
 test('a priced call with a required input missing is refused before anything is signed', async () => {
