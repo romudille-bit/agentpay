@@ -113,7 +113,7 @@ or the `agentpay-x402` Python SDK.
 | `AGENTPAY_STACKS_KEY` | *(unset)* | Stacks private key (64/66 hex, never persisted): paid tools settle in sBTC on Stacks; implies paid mode |
 | `AGENTPAY_STACKS_NETWORK` | `mainnet` | `mainnet` or `testnet` for the Stacks key |
 | `AGENTPAY_STACKS_SPONSORED` | `auto` | `auto` signs a sponsored (fee-0) tx when the 402 offers it; `1` requires it; `0` pays its own STX fee |
-| `AGENTPAY_PREFER_CHAIN` | `stacks` with a Stacks key, else `base` | Which rail to settle on when a 402 offers both |
+| `AGENTPAY_PREFER_CHAIN` | `stacks` with a Stacks key, else `base` | Which rail to settle on when a 402 offers both. Left unset with a Stacks key, a call the Stacks wallet cannot cover settles on Base instead, before anything is signed; set to `stacks`, it is refused with a funding hint |
 
 ## Paid mode (settle paid tools in-place)
 

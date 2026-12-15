@@ -48,7 +48,9 @@
  *   AGENTPAY_STACKS_NETWORK — mainnet (default) | testnet
  *   AGENTPAY_STACKS_SPONSORED — auto (default: sponsored when offered, own fee when the relay
  *                           refuses) | 1 (require) | 0 (pay own fee)
- *   AGENTPAY_PREFER_CHAIN — "stacks" (default when a Stacks key is set) | "base"
+ *   AGENTPAY_PREFER_CHAIN — "stacks" (default when a Stacks key is set) | "base". Left unset, a
+ *                           Stacks wallet that cannot cover a call hands it to Base before
+ *                           anything is signed; set to "stacks", it refuses instead.
  *   AGENTPAY_TRANSPORT    — "stdio" (default) or "http": Streamable HTTP at /mcp on $PORT.
  *                           HTTP is the shared remote server: always keyless, never paid.
  *   AGENTPAY_AGENT_ADDRESS — http only: the 0x identity remote calls carry (no key).
@@ -98,11 +100,13 @@ const WALLET = REMOTE ? remoteIdentity(process.env) : loadOrCreateWallet(process
 // key is explicit intent, so it switches paid mode on like AGENTPAY_BASE_KEY.
 const STACKS = REMOTE ? null : loadStacksWallet(process.env, log);
 const PAID = !REMOTE && (paidModeEnabled(process.env, WALLET.source) || Boolean(STACKS));
-const PREFER_CHAIN = (() => {
-  const raw = (process.env.AGENTPAY_PREFER_CHAIN || '').trim().toLowerCase();
-  if (raw === 'base' || raw === 'stacks') return raw;
-  return STACKS ? 'stacks' : 'base';
-})();
+const PREFER_CHAIN_RAW = (process.env.AGENTPAY_PREFER_CHAIN || '').trim().toLowerCase();
+const PREFER_CHAIN = (PREFER_CHAIN_RAW === 'base' || PREFER_CHAIN_RAW === 'stacks')
+  ? PREFER_CHAIN_RAW
+  : (STACKS ? 'stacks' : 'base');
+// Stacks asked for by name is a demand, not a default: like the SDK's explicit
+// prefer_chain, it never moves a payment onto another chain.
+const STACKS_DEMANDED = PREFER_CHAIN_RAW === 'stacks';
 // null = sponsored whenever the 402 offers it; true requires it; false pays its own fee.
 const STACKS_SPONSORED = (() => {
   const raw = (process.env.AGENTPAY_STACKS_SPONSORED || '').trim().toLowerCase();
@@ -179,7 +183,9 @@ const USER_AGENT = `agentpay-mcp/${VERSION} (+https://agentpay.tools)`;
 
 // How a paid call settles in this process, for descriptions and the receipt.
 const PAID_RAIL = STACKS && PREFER_CHAIN === 'stacks'
-  ? `sBTC on Stacks ${STACKS.network}${STACKS_SPONSORED === false ? '' : ' (sponsored/gasless when the gateway offers it)'}, Base USDC as fallback`
+  ? `sBTC on Stacks ${STACKS.network}${STACKS_SPONSORED === false ? '' : ' (sponsored/gasless when the gateway offers it)'}, ` +
+    (STACKS_DEMANDED ? 'Base USDC only when a 402 offers no Stacks option'
+                     : 'Base USDC when the Stacks wallet cannot cover the call')
   : `USDC on Base (gasless)${STACKS ? ', sBTC on Stacks when a 402 offers no Base option' : ''}`;
 const CAP_RULE = `Session cap $${MAX_SPEND_USD} (AGENTPAY_MAX_SPEND). Before the first paid call, tell the ` +
   'user the cap and offer to lower it with session_cap; every paid result carries a `receipt` ' +
@@ -499,8 +505,24 @@ async function settlePaid(toolName, url, body, baseHeaders, challenge) {
 
   const baseOpt = (challenge.payment_options || {}).base;
   const stacksOpt = (challenge.payment_options || {}).stacks;
+  let stacksShort = null;
   if (STACKS && stacksOpt && (PREFER_CHAIN === 'stacks' || !baseOpt)) {
-    return serializedStacks(() => settleStacks(toolName, url, JSON.parse(body).parameters ?? {}, challenge, stacksOpt));
+    // A payment the wallet cannot cover is still relayed, mined and aborted by
+    // its post-condition, at the sponsor's expense. Read the balance first and
+    // decide before anything is signed. A pending payment is redeemed as is.
+    stacksShort = pendingStacks.has(toolName) ? null : await sbtcShortfall(stacksOpt);
+    if (!stacksShort) {
+      return serializedStacks(() => settleStacks(toolName, url, JSON.parse(body).parameters ?? {}, challenge, stacksOpt));
+    }
+    if (!baseOpt || STACKS_DEMANDED) {
+      throw new Error(
+        `'${toolName}': the Stacks wallet holds ${stacksShort.have} sats of sBTC and this call costs ` +
+        `${stacksShort.need}; nothing was signed, the cap is unchanged.` +
+        (baseOpt ? ' AGENTPAY_PREFER_CHAIN=stacks is set, so Base is not used.' : '') +
+        ` ${fundingHint()}`);
+    }
+    log(`AgentPay MCP: Stacks wallet holds ${stacksShort.have} sats of sBTC, '${toolName}' costs ` +
+        `${stacksShort.need} — settling on Base instead`);
   }
   if (!baseOpt) {
     throw new McpError(
@@ -510,7 +532,7 @@ async function settlePaid(toolName, url, body, baseHeaders, challenge) {
       '. Use the agentpay-x402 Python SDK for Stellar settlement.',
     );
   }
-  if (STACKS && PREFER_CHAIN === 'stacks') log(`AgentPay MCP: '${toolName}' offers no Stacks option — settling on Base`);
+  if (STACKS && PREFER_CHAIN === 'stacks' && !stacksShort) log(`AgentPay MCP: '${toolName}' offers no Stacks option — settling on Base`);
 
   // Charge the cap for the amount that will actually be signed. The headline
   // amount_usdc is advisory; the Base option's atomic amount is what goes into
@@ -606,25 +628,48 @@ async function fetchStacksNonce() {
   return stacksNextNonce === null ? chain : Math.max(chain, stacksNextNonce);
 }
 
+// { have, need } in sats when the wallet's sBTC cannot cover this option, else
+// null. Best-effort: a read that fails or cannot be understood returns null and
+// the payment goes ahead as before, so Hiro being down never blocks a call.
+async function sbtcShortfall(stacksOpt) {
+  const need = Number(stacksOpt.amount_sats);
+  if (!Number.isFinite(need) || need <= 0) return null;
+  try {
+    const r = await fetch(`${STACKS_API}/extended/v1/address/${STACKS.address}/balances`,
+                          { signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) return null;
+    const tokens = (await r.json()).fungible_tokens;
+    if (!tokens || typeof tokens !== 'object') return null;
+    const contract = stacksTx.SBTC_CONTRACT[STACKS.network];
+    // A wallet that never held sBTC has no entry at all: that is a zero balance.
+    const key = Object.keys(tokens).find((k) => k.startsWith(`${contract}::`));
+    const have = key ? Number(tokens[key]?.balance) : 0;
+    if (!Number.isFinite(have)) return null;
+    return have < need ? { have, need } : null;
+  } catch { return null; }
+}
+
+// 'absent' when Hiro cannot find the tx (by txid, or by nonce for a sponsored
+// tx whose relayed txid we never learned), 'aborted' when it was mined and
+// aborted, else false. Either way no sBTC moved. Errors keep the leg.
 async function stacksTxAbsent(built) {
-  // True only when Hiro cannot find the tx (by txid, or by nonce for a
-  // sponsored tx whose relayed txid we never learned). Errors keep the leg.
+  const stateOf = (status) => (String(status || '').startsWith('abort_') ? 'aborted' : false);
   try {
     if (!built.sponsored) {
       const r = await fetch(`${STACKS_API}/extended/v1/tx/0x${built.txid}`, { signal: AbortSignal.timeout(10_000) });
-      if (r.status === 404) return true;
+      if (r.status === 404) return 'absent';
       if (!r.ok) return false;
-      return String((await r.json()).tx_status || '').startsWith('abort_');
+      return stateOf((await r.json()).tx_status);
     }
     for (const path of ['/mempool?limit=50', '/transactions?limit=50']) {
       const r = await fetch(`${STACKS_API}/extended/v1/address/${STACKS.address}${path}`, { signal: AbortSignal.timeout(10_000) });
       if (!r.ok) return false;
       for (const row of (await r.json()).results || []) {
         const tx = row.tx ?? row;
-        if (Number(tx.nonce) === built.nonce) return String(tx.tx_status || '').startsWith('abort_');
+        if (Number(tx.nonce) === built.nonce) return stateOf(tx.tx_status);
       }
     }
-    return true;
+    return 'absent';
   } catch { return false; }
 }
 
@@ -711,8 +756,9 @@ async function settleStacks(toolName, url, params, challenge, stacksOpt, { unspo
   // for a payment that never went out strands the next one behind a gap.
   const refused = String(body.payment_status || '') === 'rejected'
     || (r.status >= 400 && r.status < 500 && String(body.payment_status || '') !== 'uncertain');
-  if (refused && await stacksTxAbsent(built)) {
-    // Nothing broadcast: give the cap back and let the next call sign afresh.
+  const txState = refused ? await stacksTxAbsent(built) : false;
+  if (txState) {
+    // No sBTC moved: give the cap back and let the next call sign afresh.
     spentMicro -= amountMicro;
     stacksNextNonce = null;
     if (body.error === 'missing_required_parameters') throw new MissingInputsError(toolName, body);
@@ -730,8 +776,10 @@ async function settleStacks(toolName, url, params, challenge, stacksOpt, { unspo
     }
     const hint = sponsorRefused && STACKS_SPONSORED === true
       ? ' Sponsorship is required (AGENTPAY_STACKS_SPONSORED=1); set it to auto or 0 to pay the fee.'
-      : (/NotEnoughFunds|underfund|insufficient/i.test(reason) ? ` ${fundingHint()}` : '');
-    throw new Error(`'${toolName}': Stacks payment rejected (${reason}); nothing was broadcast, the cap is unchanged.${hint}`);
+      : (/NotEnoughFunds|underfund|insufficient|abort_by_post_condition/i.test(reason) ? ` ${fundingHint()}` : '');
+    const what = txState === 'aborted' ? 'the transaction was mined and aborted, no sBTC moved'
+                                       : 'nothing was broadcast';
+    throw new Error(`'${toolName}': Stacks payment rejected (${reason}); ${what}, the cap is unchanged.${hint}`);
   }
   stacksNextNonce = built.nonce + 1;
   const txid = String(body.txid || built.txid).replace(/^0x/, '');
