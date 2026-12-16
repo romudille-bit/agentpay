@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import sys
 import time
 import urllib.request
@@ -280,7 +281,108 @@ def env_money(name: str, default: str, log_fn=log):
         return None
 
 
-def probe_paid(session, cand: dict, max_probe: Decimal | None = None) -> dict:
+# ── settlement proof for a 200 that carries no receipt ─────────────────────────
+
+_USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+_EVM_ADDR = re.compile(r"^0x[0-9a-fA-F]{40}$")
+# Base produces a block every 0.2 s; 3,000 blocks is the last ten minutes.
+_SETTLE_LOOKBACK_BLOCKS = 3000
+# Our clock and the chain's may disagree by a few seconds.
+_SETTLE_CLOCK_SKEW_S = 5
+
+
+def _base_rpc_urls() -> list[str]:
+    raw = os.environ.get("PROBER_BASE_RPC_URLS",
+                         "https://base-rpc.publicnode.com,https://mainnet.base.org")
+    return [u.strip() for u in raw.split(",") if u.strip()]
+
+
+def _rpc_call(url: str, method: str, params: list, timeout: float = 15):
+    req = urllib.request.Request(
+        url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method,
+                              "params": params}).encode(),
+        headers={"Content-Type": "application/json", "User-Agent": PROBE_UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        body = json.loads(r.read().decode())
+    if body.get("error"):
+        raise RuntimeError(str(body["error"])[:120])
+    return body["result"]
+
+
+def _log_time(entry: dict, url: str, rpc) -> int | None:
+    """The block time of a log, from the log itself or from its block."""
+    try:
+        if entry.get("blockTimestamp"):
+            return int(entry["blockTimestamp"], 16)
+        block = rpc(url, "eth_getBlockByNumber", [entry["blockNumber"], False])
+        return int(block["timestamp"], 16)
+    except Exception:
+        return None
+
+
+def find_settlement(payer: str | None, pay_to: str | None, network: str | None,
+                    amount_usd=None, since: float | None = None,
+                    attempts: int = 3, delay: float = 4.0,
+                    rpc=_rpc_call, sleep=time.sleep) -> str | None:
+    """The hash of a USDC transfer of exactly `amount_usd` from `payer` to
+    `pay_to` on Base, no older than `since` (unix seconds), or None. None
+    means "not proven", never "did not happen". No amount, no proof."""
+    net = (network or "").lower()
+    if net not in ("eip155:8453", "base", "base-mainnet"):
+        return None
+    if not (payer and pay_to and _EVM_ADDR.match(payer) and _EVM_ADDR.match(pay_to)):
+        return None
+    try:
+        want = int((Decimal(str(amount_usd)) * Decimal(1_000_000)).to_integral_value())
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if want <= 0:
+        return None
+    pad = lambda a: "0x" + "0" * 24 + a[2:].lower()
+    for i in range(max(1, attempts)):
+        if i:
+            sleep(delay)
+        for url in _base_rpc_urls():
+            try:
+                latest = int(rpc(url, "eth_blockNumber", []), 16)
+                logs = rpc(url, "eth_getLogs", [{
+                    "address": _USDC_BASE,
+                    "fromBlock": hex(max(0, latest - _SETTLE_LOOKBACK_BLOCKS)),
+                    "toBlock": hex(latest),
+                    "topics": [_TRANSFER_TOPIC, pad(payer), pad(pay_to)],
+                }])
+            except Exception:
+                continue
+            for entry in reversed(logs or []):
+                try:
+                    value = int(entry.get("data") or "0x0", 16)
+                except ValueError:
+                    continue
+                if value != want:
+                    continue
+                if since is not None:
+                    at = _log_time(entry, url, rpc)
+                    if at is None or at < since - _SETTLE_CLOCK_SKEW_S:
+                        continue
+                return entry.get("transactionHash")
+            break   # this RPC answered and found nothing; wait and ask again
+    return None
+
+
+def _body_excerpt(data: object, limit: int = 120) -> str:
+    """The start of a response body, for the row's `error` text. A failed
+    content check is only diagnosable when what came back is on record."""
+    try:
+        text = data if isinstance(data, str) else json.dumps(data, default=str)
+    except Exception:
+        text = repr(data)
+    text = " ".join(str(text).split())
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def probe_paid(session, cand: dict, max_probe: Decimal | None = None,
+               confirm=find_settlement) -> dict:
     """T1: settle a real payment via the SDK, judge delivery. The Session cap
     is the only spend authority — would_exceed() gates before every call.
 
@@ -327,6 +429,7 @@ def probe_paid(session, cand: dict, max_probe: Decimal | None = None) -> dict:
     # per-need guess otherwise.
     spec = probe.call_spec(cand)
     spent_before = session.spent_usd()
+    started = time.time()
     t0 = time.monotonic()
     try:
         r = session.call(url, spec["params"], method=spec["method"] or None)
@@ -412,6 +515,24 @@ def probe_paid(session, cand: dict, max_probe: Decimal | None = None) -> dict:
                   or (cand.get("accepts") or {}).get("outputSchema"))
     checks = probe.t1_evaluate(data, out_schema) if http_ok else \
         {"response_nonempty": False, "schema_ok": None}
+    content_ok = bool(checks["response_nonempty"]) and checks["schema_ok"] is not False
+    if http_ok and not content_ok:
+        # The SDK reports "settled" for any 200 once the authorization is
+        # sent. Paid-without-delivery needs a transaction: the receipt's or
+        # one found on-chain. Without either the row is never scored.
+        shape = (f"content check failed (nonempty={checks['response_nonempty']}, "
+                 f"schema={checks['schema_ok']}); body: {_body_excerpt(data)}")
+        if not tx_hash:
+            payer = getattr(getattr(session, "wallet", None), "base_address", None)
+            # What this probe signed, not the listed price, and nothing older.
+            tx_hash = confirm(payer, cand.get("pay_to"), cand.get("network"),
+                              session.spent_usd() - spent_before, started)
+        if not tx_hash:
+            return _probe_row(
+                cand, "paid", skipped=True, outcome="unsettled_200",
+                error=("skipped: 200 without proof of settlement; " + shape)[:300],
+                latency_ms=latency_ms, param_source=spec["source"])
+        error = shape[:300]
     return _probe_row(
         cand, "paid", error=error, outcome="settled",
         settle_ok=settle_ok, http_ok=http_ok, latency_ms=latency_ms,
@@ -606,7 +727,7 @@ def main() -> int:
     # protects the SPEND, not the scores.)
     attempted = [r for r in paid_rows
                  if r.get("outcome") in ("settled", "payment_rejected",
-                                         "settle_failed")]
+                                         "settle_failed", "unsettled_200")]
     if attempted and not any(r.get("settle_ok") for r in attempted):
         log(f"FATAL: 0/{len(attempted)} paid probes settled — treating as a "
             "buyer-side systemic failure; NOT publishing seller scores")
@@ -662,6 +783,10 @@ def main() -> int:
         note += (f"; {rejected} probe(s) transmitted a payment the seller "
                  f"rejected — settlement unconfirmed, excluded from delivery "
                  f"scores pending on-chain reconciliation")
+    unsettled_200 = by_outcome.get("unsettled_200", 0)
+    if unsettled_200:
+        note += (f"; {unsettled_200} answered 200 with unusable content and no "
+                 f"proof of settlement (never scored)")
     if unreachable:
         note += f"; {unreachable} unreachable pre-payment (never scored)"
     if not self_audit["ok"]:
@@ -704,7 +829,7 @@ def main() -> int:
             # as a first-class number instead of being inferred from `scores`.
             # `outcomes` breaks the attempts down by WHAT happened —
             # settled / payment_rejected / unreachable / settle_failed /
-            # unfilled_path_template / cap_reached — so a bad sweep is
+            # unsettled_200 / unfilled_path_template / cap_reached — so a bad sweep is
             # diagnosable from the ledger alone.
             "t1": {"attempted": len(sel["t1"]), "settled": settled,
                    "scoreable": scoreable, "outcomes": by_outcome,

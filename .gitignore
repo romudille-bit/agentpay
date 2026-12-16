@@ -194,3 +194,4 @@ arc/*.mp4
 
 # Railway migration snapshot (local undo data)
 .railway/.cac-migration.json
+tools/payer_wallets.json

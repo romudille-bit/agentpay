@@ -958,6 +958,82 @@ class TestProbePaidClassification:
         assert row["outcome"] == "settled"
         assert row["settle_ok"] is True
 
+    # ── a 200 is not proof of settlement ──────────────
+
+    class _Tx:
+        """A paid result with a receipt, the way the SDK hands it back."""
+        def __init__(self, data, tx):
+            self.data, self.tx = data, tx
+
+    def test_200_without_receipt_and_bad_content_is_not_scored(self):
+        # The seller answered 200 with an empty body, sent no PAYMENT-RESPONSE,
+        # and no transfer is on-chain. That is not "took payment, no delivery".
+        from agents.prober import run as prober_run
+        asked = []
+        row = prober_run.probe_paid(
+            self._Session(result={}), self._cand(),
+            confirm=lambda *a: asked.append(a) or None)
+        assert asked, "the chain was not consulted"
+        assert row["skipped"] is True and row["outcome"] == "unsettled_200"
+        assert not row.get("settle_ok")
+        assert "without proof of settlement" in row["error"]
+        scored = probe.score([row, dict(row)])
+        assert all(not r["flags"] and not r.get("paid_probes") for r in scored)
+
+    def test_200_without_receipt_but_found_on_chain_is_a_non_delivery(self):
+        # Sellers may settle and omit the header. A matching transfer on-chain
+        # proves the charge, so the non-delivery stands and carries the hash.
+        from agents.prober import run as prober_run
+        row = prober_run.probe_paid(
+            self._Session(result={}), self._cand(),
+            confirm=lambda *a: "0xabc")
+        assert not row.get("skipped")
+        assert row["outcome"] == "settled" and row["settle_ok"] is True
+        assert row["tx_hash"] == "0xabc"
+        assert probe.took_payment_no_delivery(row)
+        assert "content check failed" in row["error"]
+
+    def test_receipt_with_bad_content_is_a_non_delivery_without_a_lookup(self):
+        from agents.prober import run as prober_run
+        def boom(*a):
+            raise AssertionError("a receipt needs no chain lookup")
+        row = prober_run.probe_paid(
+            self._Session(result=self._Tx({}, "0xfeed")), self._cand(), confirm=boom)
+        assert not row.get("skipped") and row["tx_hash"] == "0xfeed"
+        assert probe.took_payment_no_delivery(row)
+
+    def test_the_lookup_gets_what_was_charged_and_when_the_probe_began(self):
+        import time
+        from agents.prober import run as prober_run
+        asked = []
+        before = time.time()
+        prober_run.probe_paid(
+            self._Session(result={}), self._cand(price_usd="0.50"),
+            confirm=lambda *a: asked.append(a) or None)
+        payer, pay_to, network, amount, since = asked[0]
+        assert amount == 1          # the session's own spend, not the listed 0.50
+        assert before <= since <= time.time()
+
+    def test_schema_mismatch_without_receipt_is_not_scored(self):
+        # A non-empty 200 that lacks the advertised keys.
+        from agents.prober import run as prober_run
+        row = prober_run.probe_paid(
+            self._Session(result={"error": "upstream unavailable"}),
+            self._cand(output_keys=["BTC", "ETH", "USDC"]),
+            confirm=lambda *a: None)
+        assert row["skipped"] is True and row["outcome"] == "unsettled_200"
+        assert "upstream unavailable" in row["error"]
+
+    def test_good_content_without_receipt_is_still_a_delivery(self):
+        # Delivered data is its own evidence; no lookup, no change.
+        from agents.prober import run as prober_run
+        def boom(*a):
+            raise AssertionError("a delivery needs no chain lookup")
+        row = prober_run.probe_paid(
+            self._Session(result={"text": "data"}), self._cand(), confirm=boom)
+        assert row["outcome"] == "settled" and not row.get("skipped")
+
+
     def test_unresolvable_path_template_is_never_paid(self):
         from agents.prober import run as prober_run
         s = self._Session(result={"x": 1})
@@ -1178,3 +1254,88 @@ class TestMoneyEnvKnobsStopTheRun:
 def test_sweep_scores_make_no_window_claim():
     rows = probe.sweep_scores(probe.score([probe_row(days_ago=0)], now=NOW))
     assert rows and all(r["scope"] == "sweep" and "window_days" not in r for r in rows)
+
+
+class TestFindSettlement:
+    """run.find_settlement: proof from Base that a payment moved."""
+
+    PAYER = "0x" + "c5" * 20
+    PAYTO = "0x" + "d5" * 20
+
+    @staticmethod
+    def _rpc(logs, calls=None, block_time=None):
+        def rpc(url, method, params, timeout=15):
+            if calls is not None:
+                calls.append((method, params))
+            if method == "eth_getBlockByNumber":
+                return {"timestamp": hex(block_time)}
+            return hex(1_000_000) if method == "eth_blockNumber" else logs
+        return rpc
+
+    def test_matching_transfer_returns_its_hash(self):
+        from agents.prober import run as prober_run
+        calls = []
+        logs = [{"transactionHash": "0xaaa", "data": hex(7500)}]
+        tx = prober_run.find_settlement(self.PAYER, self.PAYTO, "eip155:8453", "0.0075",
+                                        rpc=self._rpc(logs, calls), sleep=lambda s: None)
+        assert tx == "0xaaa"
+        flt = [p for m, p in calls if m == "eth_getLogs"][0][0]
+        assert flt["topics"][1].endswith(self.PAYER[2:])
+        assert flt["topics"][2].endswith(self.PAYTO[2:])
+
+    def test_wrong_amount_is_not_proof(self):
+        from agents.prober import run as prober_run
+        logs = [{"transactionHash": "0xaaa", "data": hex(10000)}]
+        assert prober_run.find_settlement(
+            self.PAYER, self.PAYTO, "eip155:8453", "0.0075", attempts=2,
+            rpc=self._rpc(logs), sleep=lambda s: None) is None
+
+    def test_unknown_amount_is_not_proof(self):
+        from agents.prober import run as prober_run
+        def rpc(*a, **k):
+            raise AssertionError("no lookup expected")
+        assert prober_run.find_settlement(self.PAYER, self.PAYTO, "base", None, rpc=rpc) is None
+        assert prober_run.find_settlement(self.PAYER, self.PAYTO, "base", 0, rpc=rpc) is None
+
+    def test_a_transfer_older_than_the_probe_is_not_proof(self):
+        from agents.prober import run as prober_run
+        logs = [{"transactionHash": "0xold", "data": hex(10000), "blockNumber": "0x1"}]
+        f = prober_run.find_settlement
+        assert f(self.PAYER, self.PAYTO, "base", "0.01", since=1_000, attempts=1,
+                 rpc=self._rpc(logs, block_time=900), sleep=lambda s: None) is None
+        assert f(self.PAYER, self.PAYTO, "base", "0.01", since=1_000, attempts=1,
+                 rpc=self._rpc(logs, block_time=1_002), sleep=lambda s: None) == "0xold"
+
+    def test_the_logs_own_timestamp_is_used_when_present(self):
+        from agents.prober import run as prober_run
+        calls = []
+        logs = [{"transactionHash": "0xnew", "data": hex(10000), "blockTimestamp": hex(1_010)}]
+        assert prober_run.find_settlement(
+            self.PAYER, self.PAYTO, "base", "0.01", since=1_000,
+            rpc=self._rpc(logs, calls), sleep=lambda s: None) == "0xnew"
+        assert not [m for m, _ in calls if m == "eth_getBlockByNumber"]
+
+    def test_a_transfer_whose_time_cannot_be_read_is_not_proof(self):
+        from agents.prober import run as prober_run
+        logs = [{"transactionHash": "0xaaa", "data": hex(10000)}]
+        assert prober_run.find_settlement(
+            self.PAYER, self.PAYTO, "base", "0.01", since=1_000, attempts=1,
+            rpc=self._rpc(logs, block_time=2_000), sleep=lambda s: None) is None
+
+    def test_never_asks_the_chain_without_two_evm_addresses_on_base(self):
+        from agents.prober import run as prober_run
+        def rpc(*a, **k):
+            raise AssertionError("no lookup expected")
+        f = prober_run.find_settlement
+        assert f(None, self.PAYTO, "eip155:8453", rpc=rpc) is None
+        assert f(self.PAYER, "", "eip155:8453", rpc=rpc) is None
+        assert f(self.PAYER, "GABC", "stellar:pubnet", rpc=rpc) is None
+        assert f(self.PAYER, self.PAYTO, "eip155:137", rpc=rpc) is None
+
+    def test_rpc_failure_is_not_proof(self):
+        from agents.prober import run as prober_run
+        def rpc(*a, **k):
+            raise OSError("429")
+        assert prober_run.find_settlement(
+            self.PAYER, self.PAYTO, "eip155:8453", "0.01", attempts=2,
+            rpc=rpc, sleep=lambda s: None) is None

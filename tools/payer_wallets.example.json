@@ -1,0 +1,30 @@
+[
+ {
+  "wallet": "analyst",
+  "chain": "stacks",
+  "address": "SP...",
+  "asset": "sBTC",
+  "floor": 0.5
+ },
+ {
+  "wallet": "analyst",
+  "chain": "base",
+  "address": "0x...",
+  "asset": "USDC",
+  "floor": 0.25
+ },
+ {
+  "wallet": "test agent",
+  "chain": "stellar",
+  "address": "G...",
+  "asset": "XLM",
+  "floor": 1.5
+ },
+ {
+  "wallet": "analyst",
+  "chain": "stacks",
+  "address": "SP...",
+  "asset": "STX",
+  "floor": null
+ }
+]
