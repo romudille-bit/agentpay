@@ -67,8 +67,12 @@ class TestRules:
         got = paid_inputs.suggested("pre_trade_check", {"side": "short", "size_usd": 500})
         assert got == {"symbol": "ETH", "side": "short", "size_usd": 500}
 
-    def test_session_create_schema_requires_the_cap(self):
-        assert _TOOLS["session_create"].parameters["required"] == ["max_spend"]
+    def test_session_create_cap_is_optional_with_a_stated_default(self):
+        assert _TOOLS["session_create"].parameters["required"] == []
+        assert paid_inputs.missing("session_create", {}) == []
+        assert paid_inputs.refusal("session_create", {}) is None
+        assert paid_inputs.hint("session_create", {})["default_parameters"] == {
+            "max_spend": paid_inputs.DEFAULT_SESSION_CAP}
 
 
 class TestPaidToolCalls:
@@ -130,8 +134,7 @@ class TestPaidToolCalls:
 class TestUnpaidStillGetsThe402:
     @pytest.mark.parametrize("path,key", [
         ("/tools/pre_trade_check/call", "symbol"),
-        ("/tools/verified_route/call", "need"),
-        ("/v1/session/create", "max_spend")])
+        ("/tools/verified_route/call", "need")])
     def test_bare_post_is_a_402_that_carries_the_suggestion(self, client, path, key):
         r = client.post(path)
         assert r.status_code == 402, r.text
@@ -145,6 +148,12 @@ class TestUnpaidStillGetsThe402:
         assert r.status_code == 402
         assert "missing_parameters" not in r.json()
 
+    def test_session_402_states_the_default_cap_and_requires_nothing(self, client):
+        body = client.post("/v1/session/create").json()
+        assert body["required_parameters"] == []
+        assert "missing_parameters" not in body
+        assert body["default_parameters"] == {"max_spend": "0.10"}
+
     def test_free_tool_402_has_no_suggestion(self, client):
         assert "required_parameters" not in client.post("/tools/token_price/call").json()
 
@@ -153,13 +162,16 @@ class TestSessionCreate:
     PATH = "/v1/session/create"
 
     @pytest.mark.parametrize("rail", SIGNED_RAILS)
-    def test_no_cap_is_refused_before_settle(self, client, rail):
+    def test_no_cap_goes_on_to_settlement(self, client, rail):
         r = client.post(self.PATH, json={"label": "x"},
                         headers={"PAYMENT-SIGNATURE": SIGNED_RAILS[rail]})
-        assert r.status_code == 400, r.text
-        body = r.json()
-        assert body["missing"] == ["max_spend"]
-        assert body["suggested_parameters"] == {"max_spend": "0.10"}
+        assert r.json().get("error") != "missing_required_parameters", r.text
+
+    @pytest.mark.parametrize("rail", SIGNED_RAILS)
+    def test_no_cap_through_the_tools_route_goes_on_to_settlement(self, client, rail):
+        r = client.post("/tools/session_create/call",
+                        headers={"PAYMENT-SIGNATURE": SIGNED_RAILS[rail]})
+        assert r.json().get("error") != "missing_required_parameters", r.text
 
     def test_with_a_cap_it_goes_on_to_settlement(self, client):
         r = client.post(self.PATH, json={"max_spend": "0.10"},

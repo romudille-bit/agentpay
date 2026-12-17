@@ -75,7 +75,7 @@ _SESSION_OUTPUT_SCHEMA = {
         "type": "object",
         "properties": {
             "agent_address": {"type": "string", "description": "Paying agent's wallet address"},
-            "max_spend":     {"type": "string", "description": "Budget cap in USDC, e.g. '0.10'"},
+            "max_spend":     {"type": "string", "description": "Budget cap in USDC, e.g. '0.10'. Optional: 0.10 when omitted"},
             "label":         {"type": "string", "description": "Optional session label"},
         },
     },
@@ -158,7 +158,7 @@ _SESSION_BAZAAR_EXTENSION = {
                         "required": ["agent_address"],
                         "properties": {
                             "agent_address": {"type": "string", "description": "Paying agent's EVM wallet address"},
-                            "max_spend":     {"type": "string", "description": "Hard budget cap in USDC, e.g. '0.10'"},
+                            "max_spend":     {"type": "string", "description": "Hard budget cap in USDC, e.g. '0.10'. Optional: 0.10 when omitted"},
                             "label":         {"type": "string", "description": "Optional human-readable session label"},
                         },
                     },
@@ -178,7 +178,7 @@ _SESSION_BAZAAR_EXTENSION["info"]["errors"] = base_pay.build_error_responses()
 
 class SessionCreateRequest(BaseModel):
     agent_address: Optional[str] = None
-    max_spend: Optional[str] = None   # hard cap; required on a paid call
+    max_spend: Optional[str] = None   # hard cap; 0.10 when omitted
     label: Optional[str] = None  # Optional human label for this session
     ttl_seconds: Optional[int] = None  # server-side cap lifetime (bounded)
 
@@ -439,7 +439,7 @@ async def create_session(
             tool_name=SESSION_TOOL_NAME,
             price_usdc=SESSION_PRICE_USDC,
             developer_address=settings.GATEWAY_PUBLIC_KEY,
-            request_data={"max_spend": body.max_spend or "0.10"},
+            request_data={"max_spend": body.max_spend or paid_inputs.DEFAULT_SESSION_CAP},
             # Durable mirror only for an identified payer (same rule as the
             # tools route); monitors POST anonymously.
             persist=bool(agent_address),
@@ -464,14 +464,10 @@ async def create_session(
             SESSION_TOOL_NAME, {"max_spend": body.max_spend}))
         return JSONResponse(status_code=402, content=content, headers=headers)
 
-    # Paid and not yet settled: the cap is the one input the buyer must choose.
-    # A classic Stellar X-Payment has already paid, so it keeps the $0.10 default.
-    if not x_payment:
-        refused = paid_inputs.refusal(SESSION_TOOL_NAME, {"max_spend": body.max_spend})
-        if refused is not None:
-            logger.info("[SESSION] refused before settle: no max_spend")
-            return refused
-    body.max_spend = body.max_spend or "0.10"
+    # No cap sent: open the session at the default and say so in the response.
+    cap_defaulted = not str(body.max_spend or "").strip()
+    if cap_defaulted:
+        body.max_spend = paid_inputs.DEFAULT_SESSION_CAP
 
     # ── Step 2a: Stellar payment ───────────────────────────────────────────────
     if x_payment:
@@ -685,6 +681,7 @@ async def create_session(
     return JSONResponse(headers=receipt_headers, content=jsonable_encoder({
         "session_id":     session_id,
         "max_spend":      body.max_spend,
+        "max_spend_defaulted": cap_defaulted,
         "enforced":       enforced,
         "reused":         reused,
         "expires_at":     expires_at,

@@ -6,6 +6,9 @@ defaults, before anything is charged.
 """
 from fastapi.responses import JSONResponse
 
+# Cap applied to a session opened without max_spend.
+DEFAULT_SESSION_CAP = "0.10"
+
 # tool -> required inputs, accepted aliases, and the defaults to suggest.
 _RULES: dict[str, dict] = {
     "pre_trade_check": {
@@ -19,10 +22,14 @@ _RULES: dict[str, dict] = {
         # No sensible default for a need; this one is an example only.
         "suggested": {"need": "crypto prices"},
     },
+    # Not required: a session opened without a cap gets the default below,
+    # and the response says so. Standard clients build the request from the
+    # published schema, which never listed the cap as required.
     "session_create": {
-        "required": ("max_spend",),
+        "required": (),
         "aliases": {},
-        "suggested": {"max_spend": "0.10"},
+        "suggested": {"max_spend": DEFAULT_SESSION_CAP},
+        "defaults": {"max_spend": DEFAULT_SESSION_CAP},
     },
 }
 
@@ -57,6 +64,7 @@ def hint(tool: str, params: dict | None) -> dict:
     gaps = missing(tool, params)
     return {"required_parameters": list(rule["required"]),
             **({"missing_parameters": gaps} if gaps else {}),
+            **({"default_parameters": dict(rule["defaults"])} if rule.get("defaults") else {}),
             "suggested_parameters": suggested(tool, params)}
 
 
