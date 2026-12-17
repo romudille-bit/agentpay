@@ -164,6 +164,7 @@ def _make_session_create(params: dict) -> dict:
     return {
         "session_id":     str(uuid.uuid4()),
         "max_spend":      str(params.get("max_spend") or "0.10"),
+        "max_spend_defaulted": not str(params.get("max_spend") or "").strip(),
         "agent_address":  params.get("agent_address"),
         "label":          params.get("label"),
         "gateway_url":    GATEWAY_URL,

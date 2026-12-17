@@ -432,7 +432,7 @@ _TOOLS: dict[str, Tool] = {
                 },
                 "max_spend": {
                     "type": "string",
-                    "description": "Hard budget cap in USDC for this session, e.g. '0.10'",
+                    "description": "Hard budget cap in USDC for this session, e.g. '0.10'. Optional: 0.10 when omitted",
                     "default": "0.10",
                 },
                 "label": {
@@ -440,7 +440,7 @@ _TOOLS: dict[str, Tool] = {
                     "description": "Optional human-readable label for this session",
                 },
             },
-            "required": ["max_spend"],
+            "required": [],
         },
         category="session",
         triggers=["start session", "open session", "register agent", "budget cap", "session create", "agentpay session"],
