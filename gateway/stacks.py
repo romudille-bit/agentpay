@@ -929,13 +929,69 @@ def is_sponsored(signed_tx: bytes) -> bool:
     return len(signed_tx) > 5 and signed_tx[5] == _AUTH_SPONSORED
 
 
-async def find_relayed_txid(signed_tx: bytes) -> Optional[str]:
-    """Relayed on-chain txid of a sponsored tx, found by its (sender, nonce)."""
+# version(1) + chain id(4) + auth type(1), then the origin spending condition.
+_ORIGIN_END = 6 + _SPENDING_CONDITION_LEN
+_SPONSOR_END = _ORIGIN_END + _SPENDING_CONDITION_LEN
+
+
+def same_payment(signed_tx: bytes, chain_tx: bytes) -> bool:
+    """True when chain_tx is signed_tx with only the sponsor's spending
+    condition filled in: same origin signature, same post-conditions, same
+    payload. Any other tx at that (sender, nonce) is a different transaction."""
+    return (len(signed_tx) == len(chain_tx) > _SPONSOR_END
+            and signed_tx[:_ORIGIN_END] == chain_tx[:_ORIGIN_END]
+            and signed_tx[_SPONSOR_END:] == chain_tx[_SPONSOR_END:])
+
+
+async def relayed_tx_matches(signed_tx: bytes, txid: str) -> Optional[bool]:
+    """Whether the on-chain tx `txid` is this signed payment. None when its
+    raw bytes cannot be read, which is not a match."""
+    url = f"{_hiro_api()}/extended/v1/tx/0x{txid.removeprefix('0x')}/raw"
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(url)
+        if resp.status_code != 200:
+            return None
+        raw = bytes.fromhex(str(resp.json().get("raw_tx") or "").removeprefix("0x"))
+    except Exception as e:
+        logger.warning(f"[STACKS] raw tx read failed for {txid[:16]}…: {e}")
+        return None
+    return same_payment(signed_tx, raw) if raw else None
+
+
+async def find_relayed_payment(signed_tx: bytes) -> tuple[Optional[str], str]:
+    """Look up a sponsored tx by its (sender, nonce) and check that what is
+    there is this payment. Returns (txid, verdict):
+      "match"   — txid is the signed payment
+      "other"   — another tx used the nonce, so this payment can never land
+      "unknown" — nothing found, or the tx there could not be read
+    A payer can put any tx at its own (sender, nonce), so a hit on the pair
+    alone proves nothing."""
     try:
         tx = decode_stacks_transfer(signed_tx)
     except (ValueError, RecursionError):
-        return None
-    return await stacks_sponsor.find_relayed_tx(_hiro_api(), tx["sender"], tx["nonce"])
+        return None, "unknown"
+    txid = await stacks_sponsor.find_relayed_tx(_hiro_api(), tx["sender"], tx["nonce"])
+    if not txid:
+        return None, "unknown"
+    match = await relayed_tx_matches(signed_tx, txid)
+    if match is None:
+        return txid, "unknown"
+    if not match:
+        logger.warning(f"[STACKS] nonce {tx['nonce']} of {tx['sender'][:8]}… is held by "
+                       f"another tx ({txid[:16]}…), not the signed payment")
+        return txid, "other"
+    return txid, "match"
+
+
+async def find_relayed_txid(signed_tx: bytes) -> Optional[str]:
+    """Relayed on-chain txid of a sponsored tx, found by its (sender, nonce)
+    and confirmed to be the signed payment."""
+    txid, verdict = await find_relayed_payment(signed_tx)
+    return txid if verdict == "match" else None
+
+
+NONCE_TAKEN = "nonce_used_by_another_transaction"
 
 
 async def poll_confirmation(txid: str, *, max_polls: Optional[int] = None) -> dict:
@@ -1146,10 +1202,14 @@ async def _relay_and_confirm(signed_tx: bytes, origin_txid: str,
         return {"ok": False, "state": "rejected", "txid": origin_txid, "reason": rel["reason"]}
     txid = rel["txid"]
     if not txid:
-        txid = await stacks_sponsor.find_relayed_tx(_hiro_api(), sender, nonce) or ""
-        if not txid:
+        found, verdict = await find_relayed_payment(signed_tx)
+        if verdict == "other":
+            return {"ok": False, "state": "rejected", "txid": origin_txid,
+                    "reason": NONCE_TAKEN}
+        if verdict != "match":
             return {"ok": False, "state": "uncertain", "txid": origin_txid,
                     "reason": rel["reason"]}
+        txid = found
     confirm = await poll_confirmation(txid)
     if confirm["status"] == "success":
         return {"ok": True, "state": "ok", "txid": txid, "reason": "ok"}
