@@ -145,6 +145,7 @@ SCANNER_UA_HINTS = [
 SELF_TEST_UA_HINTS = [
     "agentpay-freev2-smoke",
     "agentpay-smoke",
+    "agentpay-review",
 ]
 
 
@@ -204,7 +205,7 @@ def _fetch(url, key, since_iso):
     rows, offset, page = [], 0, 1000
     while True:
         q = urllib.parse.urlencode({
-            "select": "created_at,tool_name,agent_address,client_ip,user_agent,amount_usdc,state,network,parameters",
+            "select": "created_at,tool_name,agent_address,client_ip,user_agent,amount_usdc,state,network,parameters,error_reason",
             "created_at": f"gte.{since_iso}",
             "order": "created_at.desc",
         })
@@ -227,6 +228,39 @@ def _is_self(addr):
 
 def _is_monitor(addr):
     return (addr or "").lower() in MONITOR_ADDRESSES
+
+
+REFUSED_PREFIX = "refused_before_settle:"
+
+
+def refused_before_settle(rows):
+    """Paid calls that carried a payment and were refused before any settle,
+    grouped by caller. Returns [(caller, tool, reason, count, last_seen)],
+    most frequent first. Our own test calls are left out."""
+    groups = {}
+    for r in rows:
+        reason = str(r.get("error_reason") or "")
+        if r.get("state") != "rejected" or not reason.startswith(REFUSED_PREFIX):
+            continue
+        if _is_self(r.get("agent_address")) or _is_self_test(r.get("user_agent")):
+            continue
+        caller = (r.get("user_agent") or r.get("agent_address")
+                  or r.get("client_ip") or "unknown")
+        key = (caller, r.get("tool_name") or "?", reason[len(REFUSED_PREFIX):].strip())
+        count, last = groups.get(key, (0, ""))
+        seen = str(r.get("created_at") or "")[:16]
+        groups[key] = (count + 1, max(last, seen))
+    return sorted(((c, t, why, n, last) for (c, t, why), (n, last) in groups.items()),
+                  key=lambda g: (-g[3], g[0]))
+
+
+def _refused_report(rows):
+    refused = refused_before_settle(rows)
+    print(f"\n  Paid calls refused before settle (payment attached, nothing charged): "
+          f"{sum(g[3] for g in refused)}")
+    for caller, tool, why, n, last in refused[:10]:
+        disp = (caller[:40] + "…") if len(caller) > 41 else caller
+        print(f"    {n:>4}  {disp:<42} {tool:<16} {why}  (last {last})")
 
 
 def main():
@@ -430,6 +464,7 @@ def main():
         print(f"    retained (seen in ≥2 ISO weeks)         : {len(retained)}")
         print(f"    paid-wall reaches (402, never settled)  : {len(wall_addrs)} address(es) / {len(wall_rows)} row(s)")
 
+    _refused_report(rows)
     _guard_report(url, key, since)
 
     if not human:
