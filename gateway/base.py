@@ -367,6 +367,27 @@ def _decode_payment_signature(header: str) -> tuple[dict | None, str]:
         return None, f"Invalid PAYMENT-SIGNATURE encoding: {e}"
 
 
+async def _tx_age_seconds(rpc_url: str, block_number) -> float | None:
+    """Seconds since the block was mined, from the block's own timestamp.
+    None when the block or its time cannot be read."""
+    if not block_number:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                rpc_url,
+                json={"jsonrpc": "2.0", "id": 1, "method": "eth_getBlockByNumber",
+                      "params": [block_number, False]},
+                headers={"Content-Type": "application/json"},
+            )
+        if resp.status_code != 200:
+            return None
+        block = resp.json().get("result") or {}
+        return time.time() - int(block["timestamp"], 16)
+    except Exception:
+        return None
+
+
 async def verify_base_tx(
     tx_hash: str,
     payer: str,
@@ -374,6 +395,8 @@ async def verify_base_tx(
     pay_to: str,
     rpc_url: str,
     usdc_contract: str,
+    max_age_seconds: int | None = None,
+    check_age: bool = True,
 ) -> dict:
     """
     Mode B settlement: verify an already-broadcast USDC transferWithAuthorization.
@@ -381,6 +404,7 @@ async def verify_base_tx(
     Calls eth_getTransactionReceipt via JSON-RPC and checks that:
       - tx succeeded (status == 0x1)
       - USDC contract emitted a Transfer(from=payer, to=pay_to, value>=required)
+      - the tx was mined within BASE_TX_PROOF_MAX_AGE_SECONDS (tx_too_old otherwise)
 
     usdc_contract is the asset the 402 asked for, and a log is only considered
     when it was emitted by that address. Any contract can emit an event with the
@@ -471,6 +495,22 @@ async def verify_base_tx(
                 f"[BASE] overpaid tx {tx_hash[:20]}...: transferred={transferred}, "
                 f"required={required_amount_atomic}"
             )
+        # A tx_hash proof is not tied to a challenge, so an old transfer that
+        # predates the replay table would settle a new call. Only a transfer
+        # mined within the window counts; an unreadable block time fails closed.
+        if check_age:
+            age = await _tx_age_seconds(rpc_url, receipt.get("blockNumber"))
+            if max_age_seconds is None:
+                from gateway.config import settings
+                limit = settings.BASE_TX_PROOF_MAX_AGE_SECONDS
+            else:
+                limit = max_age_seconds
+            if age is None:
+                return {"success": False, "tx_hash": tx_hash, "payer": payer, "network": "",
+                        "reason": "tx_age_unknown"}
+            if age > limit:
+                return {"success": False, "tx_hash": tx_hash, "payer": payer, "network": "",
+                        "reason": f"tx_too_old: mined {int(age)}s ago, limit {int(limit)}s"}
         logger.info(f"[BASE] On-chain tx verified: {tx_hash[:20]}... transferred={transferred}")
         result = {"success": True, "tx_hash": tx_hash, "payer": payer, "network": "", "reason": "ok"}
         if overpaid:
@@ -693,6 +733,8 @@ async def _recover_uncertain_settle(
                         required_amount_atomic=required_amount_atomic,
                         pay_to=pay_to, rpc_url=rpc_url,
                         usdc_contract=usdc_contract,
+                        # Found by the signed authorization's own nonce.
+                        check_age=False,
                     )
                     if not verified.get("success"):
                         continue
