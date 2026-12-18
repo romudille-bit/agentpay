@@ -181,3 +181,58 @@ class TestSessionCreate:
     def test_classic_stellar_keeps_the_default_cap(self, client):
         r = client.post(self.PATH, headers=CLASSIC)
         assert r.json().get("error") != "missing_required_parameters"
+
+
+class TestRefusedCallsAreLogged:
+    """A priced call refused before settle leaves a rejected row, but only
+    when its header parses as a payment."""
+
+    @pytest.fixture
+    def rows(self, monkeypatch):
+        import gateway.routes.tools as rt
+        seen = []
+
+        async def _insert(**kw):
+            seen.append(kw)
+        monkeypatch.setattr(rt, "sb_enabled", lambda: True)
+        monkeypatch.setattr(rt, "insert_pending_payment_log", _insert)
+        return seen
+
+    def test_missing_inputs_with_a_real_payment_is_logged(self, client, rows, no_settle):
+        r = client.post("/tools/pre_trade_check/call",
+                        headers={"PAYMENT-SIGNATURE": SIGNED_RAILS["base"],
+                                 "User-Agent": "buyer/1.0"})
+        assert r.status_code == 400
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["state"] == "rejected"
+        assert row["tool_name"] == "pre_trade_check"
+        assert row["network"] == "eip155:8453"
+        assert row["error_reason"] == "refused_before_settle: missing_required_parameters"
+        assert row["user_agent"] == "buyer/1.0"
+        assert row["payment_id"].startswith("refused-")
+
+    def test_invalid_parameters_with_a_real_payment_is_logged(self, client, rows, no_settle):
+        r = client.post("/tools/pre_trade_check/call",
+                        json={"parameters": {"symbol": "ETH", "size_usd": "lots"}},
+                        headers={"PAYMENT-SIGNATURE": SIGNED_RAILS["base"]})
+        assert r.status_code == 400, r.text
+        assert [x["error_reason"] for x in rows] == [
+            "refused_before_settle: invalid_parameters"]
+
+    @pytest.mark.parametrize("header", [
+        "not-base64-json",
+        base64.b64encode(b'"just a string"').decode(),
+        base64.b64encode(json.dumps({"x402Version": 2}).encode()).decode(),
+    ])
+    def test_a_header_that_is_not_a_payment_leaves_no_row(self, client, rows, header):
+        r = client.post("/tools/pre_trade_check/call",
+                        headers={"PAYMENT-SIGNATURE": header})
+        assert r.status_code == 400
+        assert rows == []
+
+    def test_free_tool_refusal_leaves_no_row(self, client, rows):
+        client.post("/tools/token_price/call",
+                    json={"parameters": {"symbol": ["x"]}},
+                    headers={"PAYMENT-SIGNATURE": SIGNED_RAILS["base"]})
+        assert rows == []

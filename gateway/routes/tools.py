@@ -24,6 +24,7 @@ import asyncio
 import base64
 import json
 import time
+import uuid
 import hmac
 import ipaddress
 import logging
@@ -1288,6 +1289,47 @@ async def _record_rejected_attempt(
     )
 
 
+def _parsed_payment(payment_signature: Optional[str]) -> Optional[dict]:
+    """The decoded PAYMENT-SIGNATURE when it has the shape of a payment (a
+    signed payload or a tx_hash proof); None for anything else."""
+    if not payment_signature:
+        return None
+    payload, err = base_pay._decode_payment_signature(payment_signature)
+    if err or not isinstance(payload, dict):
+        return None
+    if not (isinstance(payload.get("payload"), dict) or payload.get("tx_hash")):
+        return None
+    return payload
+
+
+async def _record_refused_before_settle(
+    tool, resolved: str, reason: str, payment_signature: Optional[str],
+    request: Request, parameters: Optional[dict],
+) -> None:
+    """A priced call that carried a real payment and was refused before any
+    settle leaves a 'rejected' row, so a buyer who keeps failing is visible.
+    Headers that do not parse as a payment are scanner traffic: no row."""
+    payload = _parsed_payment(payment_signature)
+    if payload is None or not sb_enabled():
+        return
+    accepted = payload.get("accepted") if isinstance(payload.get("accepted"), dict) else {}
+    try:
+        await insert_pending_payment_log(
+            payment_id=f"refused-{uuid.uuid4()}",
+            tool_name=resolved,
+            network=str(payload.get("network") or accepted.get("network") or "unknown"),
+            amount_usdc=str(tool.price_usdc),
+            state="rejected",
+            agent_address=base_pay.payer_from_signature(payment_signature) or None,
+            client_ip=caller_ip(request) or None,
+            user_agent=request.headers.get("user-agent"),
+            parameters=parameters if isinstance(parameters, dict) else None,
+            error_reason=f"refused_before_settle: {reason}",
+        )
+    except Exception as e:
+        logger.warning(f"[CALL] could not log refused call: {type(e).__name__}: {e}")
+
+
 async def _settle_stellar(
     tool, resolved: str, tool_name: str, x_payment: str,
     agent_address: Optional[str],
@@ -2222,6 +2264,9 @@ async def call_tool(
         refused = paid_inputs.refusal(resolved, body.parameters)
         if refused is not None:
             logger.info(f"[CALL] tool={tool_name} refused before settle: missing inputs")
+            await _record_refused_before_settle(
+                tool, resolved, "missing_required_parameters",
+                payment_signature, request, body.parameters)
             return refused
 
     # Nothing charged yet (a free call, or a payment not yet settled): refuse
@@ -2230,6 +2275,10 @@ async def call_tool(
         refused = tool_inputs.refusal(resolved, body.parameters)
         if refused is not None:
             logger.info(f"[CALL] tool={tool_name} refused: invalid parameters")
+            if not _is_free_tool:
+                await _record_refused_before_settle(
+                    tool, resolved, "invalid_parameters",
+                    payment_signature, request, body.parameters)
             return refused
 
     if x_payment:
