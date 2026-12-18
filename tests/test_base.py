@@ -245,6 +245,22 @@ USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 OTHER_TOKEN = "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
 
+def _rpc_mock(receipt: dict, mined_seconds_ago: float | None = 60):
+    """Answer the receipt call and the block call the age check makes.
+    mined_seconds_ago=None makes the block unreadable."""
+    import json as _json
+    import time as _time
+
+    def _answer(request):
+        method = _json.loads(request.content)["method"]
+        if method == "eth_getBlockByNumber":
+            block = (None if mined_seconds_ago is None else
+                     {"timestamp": hex(int(_time.time() - mined_seconds_ago))})
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": block})
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": receipt})
+    return _answer
+
+
 def _receipt(transferred: int, emitter: str = USDC) -> dict:
     """eth_getTransactionReceipt result with one matching Transfer log.
 
@@ -253,6 +269,7 @@ def _receipt(transferred: int, emitter: str = USDC) -> dict:
     """
     return {
         "status": "0x1",
+        "blockNumber": "0x1234",
         "logs": [{
             "address": emitter,
             "topics": [
@@ -273,13 +290,7 @@ class TestVerifyBaseTxOverpayment:
                    emitter: str = USDC, asset: str = USDC) -> dict:
         from gateway.base import verify_base_tx
         with respx.mock:
-            respx.post(RPC_URL).mock(
-                return_value=httpx.Response(
-                    200,
-                    json={"jsonrpc": "2.0", "id": 1,
-                          "result": _receipt(transferred, emitter)},
-                )
-            )
+            respx.post(RPC_URL).mock(side_effect=_rpc_mock(_receipt(transferred, emitter)))
             return await verify_base_tx(
                 tx_hash=VALID_TX_HASH,
                 payer=VALID_PAYER,
@@ -942,3 +953,41 @@ def test_used_base_tx_hashes_is_bounded(monkeypatch):
     assert "0xhash49" in base_mod._used_base_tx_hashes
     assert "0xhash0" not in base_mod._used_base_tx_hashes
     base_mod._used_base_tx_hashes.clear()
+
+
+class TestVerifyBaseTxAge:
+    """A tx_hash proof only settles while the transfer is recent."""
+
+    async def _run(self, mined_seconds_ago, **kw) -> dict:
+        from gateway.base import verify_base_tx
+        with respx.mock:
+            respx.post(RPC_URL).mock(
+                side_effect=_rpc_mock(_receipt(1_000), mined_seconds_ago))
+            return await verify_base_tx(
+                tx_hash=VALID_TX_HASH, payer=VALID_PAYER, required_amount_atomic=1_000,
+                pay_to=PAYTO, rpc_url=RPC_URL, usdc_contract=USDC, **kw)
+
+    @pytest.mark.asyncio
+    async def test_recent_transfer_settles(self):
+        assert (await self._run(60))["success"] is True
+
+    @pytest.mark.asyncio
+    async def test_transfer_from_months_ago_is_refused(self):
+        result = await self._run(90 * 86400)
+        assert result["success"] is False
+        assert result["reason"].startswith("tx_too_old")
+
+    @pytest.mark.asyncio
+    async def test_just_past_the_limit_is_refused(self):
+        result = await self._run(901)
+        assert result["reason"].startswith("tx_too_old")
+
+    @pytest.mark.asyncio
+    async def test_unreadable_block_time_fails_closed(self):
+        result = await self._run(None)
+        assert result == {"success": False, "tx_hash": VALID_TX_HASH, "payer": VALID_PAYER,
+                          "network": "", "reason": "tx_age_unknown"}
+
+    @pytest.mark.asyncio
+    async def test_limit_can_be_set_per_call(self):
+        assert (await self._run(120, max_age_seconds=60))["reason"].startswith("tx_too_old")

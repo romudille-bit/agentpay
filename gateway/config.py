@@ -136,6 +136,9 @@ class Settings(BaseSettings):
     # Ledger verifier only: tried when BASE_RPC_URL refuses a call
     # (mainnet.base.org answers eth_getLogs with 429). Comma-separated.
     BASE_RPC_FALLBACK_URLS: str = "https://base-rpc.publicnode.com"
+    # A raw tx_hash proof (legacy Base path) only settles when the transfer was
+    # mined this recently. Signed payments are not affected.
+    BASE_TX_PROOF_MAX_AGE_SECONDS: int = 900
 
     # 402index.io domain verification — public sha256 hash served at
     # /.well-known/402index-verify.txt. Leave blank to serve 404.
