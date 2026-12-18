@@ -1593,11 +1593,15 @@ async def _redeem_uncertain_stacks(
     # A sponsored tx confirms under the relayed txid, kept in tx_hash; when
     # the relay never named it, look it up by (sender, nonce) now.
     chain_txid = row.get("tx_hash") or txid
+    nonce_taken = False
     if chain_txid == txid and stacks_pay.is_sponsored(signed_tx):
-        found = await stacks_pay.find_relayed_txid(signed_tx)
-        if found:
+        found, verdict = await stacks_pay.find_relayed_payment(signed_tx)
+        if verdict == "match":
             chain_txid = found
-    confirm = await stacks_pay.poll_confirmation(chain_txid, max_polls=2)
+        nonce_taken = verdict == "other"
+    # Another tx holds the nonce: this payment can never land.
+    confirm = ({"status": "rejected", "reason": stacks_pay.NONCE_TAKEN} if nonce_taken
+               else await stacks_pay.poll_confirmation(chain_txid, max_polls=2))
     if confirm["status"] == "rejected":
         dropped = await update_payment_log_state(txid, "rejected", expected_state="uncertain",
                                                  error_reason=confirm["reason"])
