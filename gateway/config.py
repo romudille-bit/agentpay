@@ -133,7 +133,8 @@ class Settings(BaseSettings):
     BASE_GATEWAY_ADDRESS: str = ""           # 0x... recipient on Base
     BASE_NETWORK: str = "base"               # "base" (mainnet) or "base-sepolia"
     BASE_RPC_URL: str = "https://mainnet.base.org"
-    # Ledger verifier only: tried when BASE_RPC_URL refuses a call
+    # Tried when BASE_RPC_URL refuses a call, by the ledger verifier and by
+    # the on-chain search after an uncertain settle
     # (mainnet.base.org answers eth_getLogs with 429). Comma-separated.
     BASE_RPC_FALLBACK_URLS: str = "https://base-rpc.publicnode.com"
     # A raw tx_hash proof (legacy Base path) only settles when the transfer was

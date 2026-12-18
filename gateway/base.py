@@ -655,6 +655,57 @@ def payer_from_signature(header: str) -> str:
     return str(auth.get("from") or "") if isinstance(auth, dict) else ""
 
 
+# The on-chain search after an uncertain settle looks back this far. A signed
+# authorization is valid for 300s; the rest is margin for a slow facilitator.
+_RECOVER_LOOKBACK_SECS = 600
+_RECOVER_LOOKBACK_DEFAULT_BLOCKS = 3000   # 600s at 0.2s per block
+_RECOVER_LOOKBACK_MAX_BLOCKS = 20000
+_BLOCK_TIME_SAMPLE = 1000
+
+
+def _host(url: str) -> str:
+    return url.split("//", 1)[-1].split("/", 1)[0]
+
+
+def _recovery_rpc_urls(rpc_url: str) -> list[str]:
+    """The settle RPC first, then the configured fallbacks, without repeats."""
+    from gateway.config import settings
+    urls = [rpc_url, *(u.strip() for u in settings.BASE_RPC_FALLBACK_URLS.split(","))]
+    return list(dict.fromkeys(u for u in urls if u))
+
+
+async def _rpc_result(client: httpx.AsyncClient, url: str, method: str, params: list):
+    """One JSON-RPC call. Raises on a non-200 answer or an RPC error, so a
+    refused call is never read as an empty result."""
+    resp = await client.post(url, json={"jsonrpc": "2.0", "id": 1,
+                                        "method": method, "params": params})
+    if resp.status_code != 200:
+        raise RuntimeError(f"{method} http {resp.status_code}")
+    data = resp.json()
+    if not isinstance(data, dict) or data.get("error") or "result" not in data:
+        raise RuntimeError(f"{method} rpc error: {str(data)[:120]}")
+    return data["result"]
+
+
+async def _lookback_blocks(client: httpx.AsyncClient, url: str, latest: int) -> int:
+    """Blocks that cover _RECOVER_LOOKBACK_SECS, from the chain's measured
+    block time. Block times change (Base went from 2s to 0.2s), so a fixed
+    block count silently shrinks the window."""
+    try:
+        sample = min(_BLOCK_TIME_SAMPLE, latest)
+        if sample < 1:
+            return _RECOVER_LOOKBACK_DEFAULT_BLOCKS
+        new = await _rpc_result(client, url, "eth_getBlockByNumber", [hex(latest), False])
+        old = await _rpc_result(client, url, "eth_getBlockByNumber", [hex(latest - sample), False])
+        per_block = (int(new["timestamp"], 16) - int(old["timestamp"], 16)) / sample
+        if per_block <= 0:
+            return _RECOVER_LOOKBACK_DEFAULT_BLOCKS
+        return max(1, min(int(_RECOVER_LOOKBACK_SECS / per_block) + 1,
+                          _RECOVER_LOOKBACK_MAX_BLOCKS))
+    except Exception:
+        return _RECOVER_LOOKBACK_DEFAULT_BLOCKS
+
+
 async def _recover_uncertain_settle(
     payer: str,
     pay_to: str,
@@ -704,21 +755,21 @@ async def _recover_uncertain_settle(
         for attempt in range(_RECOVER_ATTEMPTS):
             if attempt:
                 await asyncio.sleep(_RECOVER_DELAY_SECS)
-            try:
-                resp = await client.post(rpc_url, json={
-                    "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [],
-                })
-                latest = int(resp.json()["result"], 16)
-                # EIP-3009 authorizations are valid ≤300s; ~5min of blocks.
-                resp = await client.post(rpc_url, json={
-                    "jsonrpc": "2.0", "id": 2, "method": "eth_getLogs",
-                    "params": [{**log_filter,
-                                "fromBlock": hex(max(latest - 200, 0)),
-                                "toBlock":   "latest"}],
-                })
-                logs = resp.json().get("result") or []
-            except Exception as e:
-                logger.warning(f"[BASE] settle recovery RPC error: {e}")
+            logs, logs_url = None, rpc_url
+            # Some public RPCs refuse eth_getLogs (429); try each in turn.
+            for url in _recovery_rpc_urls(rpc_url):
+                try:
+                    latest = int(await _rpc_result(client, url, "eth_blockNumber", []), 16)
+                    lookback = await _lookback_blocks(client, url, latest)
+                    logs = await _rpc_result(client, url, "eth_getLogs", [{
+                        **log_filter,
+                        "fromBlock": hex(max(latest - lookback, 0)),
+                        "toBlock":   "latest"}])
+                    logs_url = url
+                    break
+                except Exception as e:
+                    logger.warning(f"[BASE] settle recovery RPC error on {_host(url)}: {e}")
+            if logs is None:
                 continue
 
             for log in logs:
@@ -731,7 +782,7 @@ async def _recover_uncertain_settle(
                     verified = await verify_base_tx(
                         tx_hash=tx_hash, payer=payer,
                         required_amount_atomic=required_amount_atomic,
-                        pay_to=pay_to, rpc_url=rpc_url,
+                        pay_to=pay_to, rpc_url=logs_url,
                         usdc_contract=usdc_contract,
                         # Found by the signed authorization's own nonce.
                         check_age=False,
@@ -747,12 +798,14 @@ async def _recover_uncertain_settle(
                 # (where CDP's EIP-3009 nonce check prevents reuse), recovery
                 # reads chain history — without this consume, re-sending the
                 # same PAYMENT-SIGNATURE would re-recover the same transfer.
+                # An already-consumed transfer is not ours to claim; with the
+                # amount-only match another log in the window may still be.
                 if tx_hash in _used_base_tx_hashes:
-                    return None
+                    continue
                 _remember_base_tx(tx_hash)
                 recorded = await sb.record_tx_hash(tx_hash, network_label)
                 if recorded is False:
-                    return None
+                    continue
                 if recorded is None:
                     # Fail closed: durable consume unconfirmed, so don't claim
                     # the recovered transfer. Release the in-memory hold so a
