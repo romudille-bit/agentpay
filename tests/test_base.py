@@ -991,3 +991,124 @@ class TestVerifyBaseTxAge:
     @pytest.mark.asyncio
     async def test_limit_can_be_set_per_call(self):
         assert (await self._run(120, max_age_seconds=60))["reason"].startswith("tx_too_old")
+
+
+class TestRecoveryRpcFallbackAndWindow:
+    """The search after an uncertain settle survives an RPC that refuses
+    eth_getLogs, and sizes its window by time, not by a fixed block count."""
+
+    FALLBACK = "https://fallback.test.invalid"
+    NONCE = "0x" + "b7" * 32
+
+    @pytest.fixture(autouse=True)
+    def setup(self, monkeypatch):
+        import gateway.base as base_mod
+        from gateway.config import settings
+        monkeypatch.setattr(base_mod, "_RECOVER_ATTEMPTS", 1)
+        monkeypatch.setattr(base_mod, "_RECOVER_DELAY_SECS", 0.0)
+        monkeypatch.setattr(settings, "BASE_RPC_FALLBACK_URLS", self.FALLBACK)
+        base_mod._used_base_tx_hashes.clear()
+
+        async def rec_ok(tx, net):
+            return True
+        monkeypatch.setattr(base_mod.sb, "record_tx_hash", rec_ok)
+
+    def _chain(self, tx, seen, block_seconds=0.2, latest=0x100000):
+        """A working RPC: blocks `block_seconds` apart, one AuthorizationUsed log."""
+        import gateway.base as base_mod
+
+        def rpc(request):
+            body = json.loads(request.content)
+            m, params = body["method"], body["params"]
+            if m == "eth_blockNumber":
+                return httpx.Response(200, json={"result": hex(latest)})
+            if m == "eth_getBlockByNumber":
+                n = int(params[0], 16)
+                return httpx.Response(200, json={"result": {
+                    "timestamp": hex(int(1_800_000_000 + n * block_seconds))}})
+            if m == "eth_getLogs":
+                seen["from_block"] = int(params[0]["fromBlock"], 16)
+                seen["latest"] = latest
+                return httpx.Response(200, json={"result": [{
+                    "address": USDC, "data": "0x", "transactionHash": tx,
+                    "topics": [base_mod._AUTH_USED_SIG,
+                               "0x" + VALID_PAYER.lower().removeprefix("0x").zfill(64),
+                               "0x" + self.NONCE.removeprefix("0x").zfill(64)]}]})
+            if m == "eth_getTransactionReceipt":
+                return httpx.Response(200, json={"result": {
+                    "status": "0x1",
+                    "logs": [_transfer_log(VALID_PAYER, PAYTO, 1000, tx)]}})
+            raise AssertionError(m)
+        return rpc
+
+    async def _recover(self):
+        import gateway.base as base_mod
+        if not base_mod._AUTH_USED_SIG:
+            pytest.skip("eth_utils unavailable — nonce match disabled")
+        return await base_mod._recover_uncertain_settle(
+            payer=VALID_PAYER, pay_to=PAYTO, required_amount_atomic=1000,
+            rpc_url=RPC_URL, network_label="base-mainnet", auth_nonce=self.NONCE)
+
+    @pytest.mark.asyncio
+    async def test_falls_back_when_the_first_rpc_refuses_logs(self):
+        tx, seen = "0x" + "7" * 64, {}
+        good = self._chain(tx, seen)
+
+        def refusing(request):
+            m = json.loads(request.content)["method"]
+            if m == "eth_getLogs":
+                return httpx.Response(429, text="rate limited")
+            return good(request)
+        with respx.mock:
+            respx.post(RPC_URL).mock(side_effect=refusing)
+            respx.post(self.FALLBACK).mock(side_effect=good)
+            result = await self._recover()
+        assert result and result["reason"] == "ok_recovered" and result["tx_hash"] == tx
+
+    @pytest.mark.asyncio
+    async def test_an_rpc_error_body_is_not_read_as_no_logs(self):
+        tx, seen = "0x" + "6" * 64, {}
+        good = self._chain(tx, seen)
+
+        def erroring(request):
+            m = json.loads(request.content)["method"]
+            if m == "eth_getLogs":
+                return httpx.Response(200, json={"error": {"code": -32005, "message": "limit"}})
+            return good(request)
+        with respx.mock:
+            respx.post(RPC_URL).mock(side_effect=erroring)
+            respx.post(self.FALLBACK).mock(side_effect=good)
+            result = await self._recover()
+        assert result and result["tx_hash"] == tx
+
+    @pytest.mark.asyncio
+    async def test_every_rpc_refusing_recovers_nothing(self):
+        with respx.mock:
+            respx.post(RPC_URL).mock(return_value=httpx.Response(429))
+            respx.post(self.FALLBACK).mock(return_value=httpx.Response(429))
+            assert await self._recover() is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("block_seconds,blocks", [(0.2, 3001), (2.0, 301)])
+    async def test_window_covers_ten_minutes_at_the_measured_block_time(
+            self, block_seconds, blocks):
+        seen = {}
+        with respx.mock:
+            respx.post(RPC_URL).mock(
+                side_effect=self._chain("0x" + "5" * 64, seen, block_seconds))
+            await self._recover()
+        assert seen["latest"] - seen["from_block"] == blocks
+
+    @pytest.mark.asyncio
+    async def test_unreadable_block_time_uses_the_default_window(self):
+        tx, seen = "0x" + "4" * 64, {}
+        good = self._chain(tx, seen)
+
+        def no_blocks(request):
+            if json.loads(request.content)["method"] == "eth_getBlockByNumber":
+                return httpx.Response(500)
+            return good(request)
+        with respx.mock:
+            respx.post(RPC_URL).mock(side_effect=no_blocks)
+            result = await self._recover()
+        assert result and seen["latest"] - seen["from_block"] == 3000
