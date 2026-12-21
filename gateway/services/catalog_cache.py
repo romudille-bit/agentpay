@@ -13,6 +13,8 @@ cache makes `get()` return None and callers fall back to the sweep alone.
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import gc
 import json
 import logging
 import random
@@ -171,6 +173,16 @@ async def refresh() -> int:
     return len(cands)
 
 
+def _release_freed_memory() -> None:
+    """Hand a replaced snapshot back to the OS; without this the process
+    keeps both the old and the new one (glibc only, a no-op elsewhere)."""
+    gc.collect()
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def age_hours() -> Optional[float]:
     at = _state["fetched_at"]
     return None if at is None else (datetime.now(timezone.utc) - at).total_seconds() / 3600
@@ -202,4 +214,5 @@ async def refresh_loop() -> None:
             await refresh()
         except Exception as e:  # pragma: no cover — the loop must survive anything
             logger.error(f"catalog refresh loop error: {e}")
+        _release_freed_memory()
         await asyncio.sleep(CHECK_INTERVAL_S)

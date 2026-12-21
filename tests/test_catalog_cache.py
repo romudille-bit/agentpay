@@ -97,3 +97,7 @@ async def test_empty_pull_keeps_the_previous_snapshot():
     respx.get(URL).mock(return_value=httpx.Response(200, json=_page([], 0, 0)))
     assert await cc.refresh() == 0
     assert len(cc.get()) == 1
+
+
+def test_releasing_freed_memory_never_raises():
+    cc._release_freed_memory()                                # glibc or not
