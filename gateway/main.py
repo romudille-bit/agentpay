@@ -374,8 +374,9 @@ async def _hydrate_replay_state_from_supabase() -> None:
         (Stellar in-memory dedupe is keyed on tx_hash but we add the
         payment_id too as a defense in depth — won't false-positive
         because UUIDs and Stellar tx hashes have different shapes)
-      - replay_tx_hashes: last hour → _completed_payments (Stellar)
-        and _used_base_tx_hashes (Base) keyed on network prefix
+      - replay_tx_hashes: last hour → _completed_payments (Stellar),
+        _used_base_tx_hashes (Base) and _used_stacks_txids (Stacks),
+        keyed on network prefix
       - pending_challenges: live (expires_at > now()) → _pending_challenges
         with the same shape verify_and_fulfill expects
 
@@ -389,7 +390,8 @@ async def _hydrate_replay_state_from_supabase() -> None:
         _pending_challenges,
         _normalize_supabase_challenge,
     )
-    from gateway.base import _used_base_tx_hashes
+    from gateway.base import _used_base_tx_hashes, _remember_base_tx
+    from gateway.stacks import _used_stacks_txids, _remember_txid
     from datetime import datetime, timedelta, timezone
 
     hour_ago_iso = (datetime.now(tz=timezone.utc) - timedelta(hours=1)).isoformat()
@@ -423,7 +425,9 @@ async def _hydrate_replay_state_from_supabase() -> None:
                     if not tx:
                         continue
                     if net.startswith("base-"):
-                        _used_base_tx_hashes.add(tx)
+                        _remember_base_tx(tx)
+                    elif net.startswith("stacks-"):
+                        _remember_txid(tx)
                     else:
                         # stellar-mainnet / stellar-testnet → _completed_payments
                         # (also covers unknown prefixes defensively)
@@ -445,6 +449,7 @@ async def _hydrate_replay_state_from_supabase() -> None:
             f"Replay hydration: "
             f"{len(_completed_payments)} payment_ids/tx_hashes, "
             f"{len(_used_base_tx_hashes)} base tx_hashes, "
+            f"{len(_used_stacks_txids)} stacks txids, "
             f"{len(_pending_challenges)} live challenges"
         )
     except Exception as e:
