@@ -23,6 +23,14 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 
+// The only tokens this signer will authorize, per chain. A 402 that names
+// another token or another chain is refused before anything is signed: the
+// spend cap counts micro-USDC, so it says nothing about any other token.
+const SIGNABLE_ASSETS = {
+  'eip155:8453': BASE_USDC,                                       // Base
+  'eip155:84532': '0x036CbD53842c5426634e7929541eC2318f3dCF7e',   // Base Sepolia
+};
+
 // ── Hex / bytes helpers ───────────────────────────────────────────────────────
 
 function hexToBytes(hex) {
@@ -171,7 +179,11 @@ export function buildPaymentSignature(baseOpt, resourceUrl, privKeyHex, fromAddr
     name: 'USD Coin', version: '2', assetTransferMethod: 'eip3009',
   };
   if (!payTo) throw new Error('402 Base option is missing pay_to');
-  if (!network.startsWith('eip155:')) throw new Error(`unsupported network: ${network}`);
+  const canonical = SIGNABLE_ASSETS[network];
+  if (!canonical) throw new Error(`unsupported network: ${network}`);
+  if (String(asset).toLowerCase() !== canonical.toLowerCase()) {
+    throw new Error(`refusing to sign: ${asset} is not USDC on ${network}`);
+  }
   const chainId = parseInt(network.split(':')[1], 10);
 
   const now = Math.floor(Date.now() / 1000);

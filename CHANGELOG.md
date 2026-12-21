@@ -10,7 +10,12 @@ MCP server 2.9.5: dependencies updated to clear every open `npm audit`
 advisory (`@modelcontextprotocol/sdk` 1.32.2, `express` 5.2 and their
 transitive packages). The package now requires Node 20 or newer.
 
-MCP server (not yet released): a Stacks wallet that cannot cover a paid call
+MCP server 2.9.6: the Base signer only authorizes USDC on Base (or Base
+Sepolia). A 402 that names another token or another chain is refused before
+anything is signed. The spend cap counts micro-USDC, so it gave no protection
+for any other token.
+
+MCP server 2.9.6: a Stacks wallet that cannot cover a paid call
 is caught before anything is signed. With `AGENTPAY_PREFER_CHAIN` unset the
 call settles on Base instead; with it set to `stacks` the call is refused with
 a funding hint. A Stacks payment that was mined and aborted is reported as
