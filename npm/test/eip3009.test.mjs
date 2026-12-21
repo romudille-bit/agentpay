@@ -108,6 +108,36 @@ test('honors explicit extra from the 402 option (domain override)', () => {
   assert.equal(decoded.accepted.amount, '5000');
 });
 
+test('refuses a token that is not USDC on the named chain', () => {
+  const opt = {
+    amount_atomic: '10000', network: 'eip155:8453',
+    asset: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+    pay_to: '0xE8B25A72dD6aeF69515452a61AD231C7DF2843b7',
+  };
+  assert.throws(() => buildPaymentSignature(opt, 'https://x/y', TEST_KEY, TEST_ADDR),
+    /refusing to sign/);
+});
+
+test('refuses a chain it cannot settle, even with the USDC address', () => {
+  for (const network of ['eip155:1', 'eip155:43114', 'solana:mainnet']) {
+    const opt = {
+      amount_atomic: '10000', network, asset: BASE_USDC,
+      pay_to: '0xE8B25A72dD6aeF69515452a61AD231C7DF2843b7',
+    };
+    assert.throws(() => buildPaymentSignature(opt, 'https://x/y', TEST_KEY, TEST_ADDR),
+      /unsupported network/, network);
+  }
+});
+
+test('accepts USDC whatever the address casing, and Base Sepolia USDC', () => {
+  const payTo = '0xE8B25A72dD6aeF69515452a61AD231C7DF2843b7';
+  buildPaymentSignature({ amount_atomic: '1', network: 'eip155:8453',
+    asset: BASE_USDC.toLowerCase(), pay_to: payTo }, 'https://x/y', TEST_KEY, TEST_ADDR);
+  buildPaymentSignature({ amount_atomic: '1', network: 'eip155:84532',
+    asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', pay_to: payTo },
+  'https://x/y', TEST_KEY, TEST_ADDR);
+});
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 import { secp256k1 } from '@noble/curves/secp256k1';
