@@ -71,7 +71,7 @@ import * as stacksTx from './stacks_tx.js';
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-const VERSION = '2.9.6';
+const VERSION = '2.9.7';
 const GATEWAY_URL = (process.env.AGENTPAY_GATEWAY_URL || 'https://agentpay.tools').replace(/\/$/, '');
 
 // Silence all non-critical logging — any stray stdout corrupts the MCP stream.
@@ -288,20 +288,42 @@ class PaymentRequiredError extends Error {
   }
 }
 
+// What a person (or the model answering them) reads when a priced tool is
+// called without a way to pay: the price first, then the one route that fits
+// this client. The x402 payment request itself travels beside it.
+function payHint(toolName, amountUsdc, url) {
+  const price = `'${toolName}' is a paid tool: $${amountUsdc} in USDC per call. Nothing was charged.`;
+  if (REMOTE) {
+    return `${price} This hosted connector holds no wallet, so it cannot pay from here. ` +
+      'To use paid tools, run the local server (npx @romudille/agentpay-mcp) with a funded ' +
+      'wallet, or use the agentpay-x402 Python SDK: https://agentpay.tools/connect. ' +
+      'The free tools work here as they are. ' +
+      `(An MCP client that carries a wallet can pay this request in-band, or pay the HTTP 402 at ${url}.)`;
+  }
+  return `${price} Paid mode is off on this install. To turn it on: ` +
+    `1) send USDC on Base to ${WALLET.address} (no ETH needed), ` +
+    '2) set AGENTPAY_ENABLE_PAID=1 in this server\'s config, 3) restart it. ' +
+    `Spending is then capped at $${usd(capMicro)} per session (AGENTPAY_MAX_SPEND). ` +
+    '(An MCP client that carries a wallet can also pay this request in-band.)';
+}
+
 function paymentRequiredFrom(challenge, toolName, url) {
-  const hint = REMOTE
-    ? 'a wallet-carrying MCP client pays this in-band (_meta x402/payment); otherwise run the ' +
-      'local server with AGENTPAY_ENABLE_PAID=1 / AGENTPAY_BASE_KEY, use the agentpay-x402 SDK, ' +
-      `or pay the HTTP 402 at ${url}`
-    : 'pay in-band (_meta x402/payment), or set AGENTPAY_ENABLE_PAID=1 after funding ' +
-      `${WALLET.address} so this server settles it; capped by AGENTPAY_MAX_SPEND`;
   return {
     x402Version: 2,
-    error: `'${toolName}' costs $${challenge.amount_usdc} USDC — ${hint}`,
+    error: payHint(toolName, challenge.amount_usdc, url),
     resource: challenge.resource ?? { url, mimeType: 'application/json' },
     accepts: challenge.accepts ?? [],
     ...(challenge.extensions ? { extensions: challenge.extensions } : {}),
   };
+}
+
+// x402 over MCP wants the payment request as JSON in content[0] and in
+// structuredContent. The plain sentence follows as its own block, so a reader
+// does not have to find it inside the JSON.
+function paymentRequiredResult(pr) {
+  return { isError: true, structuredContent: pr,
+           content: [{ type: 'text', text: JSON.stringify(pr) },
+                     { type: 'text', text: String(pr.error) }] };
 }
 
 // The EIP-3009 signer, or null: a Stacks payload carries its payer inside the signed tx.
@@ -388,7 +410,11 @@ async function payInBand(toolName, url, params, payment) {
       ? again : (await freshChallenge(url, params, payer)) ?? again;
     const pr = paymentRequiredFrom({ ...challenge, amount_usdc: challenge.amount_usdc ?? '?' }, toolName, url);
     const why = again.reason ?? again.error_reason ?? again.error;
-    if (why) pr.error = `payment rejected (${why}) — ${pr.error}`;
+    // This client did carry a wallet, so the "cannot pay from here" text does not apply.
+    if (why) {
+      pr.error = `'${toolName}': payment rejected (${why}). Nothing was charged. ` +
+        'Sign a new payment for the request in this result and call again.';
+    }
     throw new PaymentRequiredError(pr);
   }
   if (r.status === 429) throw rateLimited(toolName);
@@ -1387,8 +1413,7 @@ async function callToolRequest(request) {
       if (err instanceof MissingInputsError) return err.result;
       if (err instanceof PaymentRequiredError) {
         const pr = err.paymentRequired;
-        return { isError: true, structuredContent: pr,
-                 content: [{ type: 'text', text: JSON.stringify(pr) }] };
+        return paymentRequiredResult(pr);
       }
       return {
         content: [{ type: 'text', text: `AgentPay verified_route error: ${err.message}` }],
@@ -1447,8 +1472,7 @@ async function callToolRequest(request) {
     if (err instanceof MissingInputsError) return err.result;
     if (err instanceof PaymentRequiredError) {
       const pr = err.paymentRequired;
-      return { isError: true, structuredContent: pr,
-               content: [{ type: 'text', text: JSON.stringify(pr) }] };
+      return paymentRequiredResult(pr);
     }
     return {
       content: [{ type: 'text', text: `AgentPay error calling '${name}': ${err.message}` }],
