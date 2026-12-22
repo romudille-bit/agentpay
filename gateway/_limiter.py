@@ -32,11 +32,13 @@ limiter = Limiter(key_func=client_ip, default_limits=["200/minute"])
 
 
 def wallet_or_ip(request) -> str:
-    """Rate-limit key: the declared agent wallet, falling back to client IP.
+    """Rate-limit key: the declared agent wallet as seen from this caller.
 
-    IP-only keying is useless against one wallet rotating IPs (and unfair to
-    many agents behind one CGNAT). The header is self-declared, so a spoofer
-    rotating fake wallets just falls back to being capped by the IP-keyed
-    limit that runs alongside this one.
+    The header is self-declared, so the wallet alone cannot be the key: any
+    caller could name another wallet and use up its allowance. Keyed on the
+    pair, each caller only ever spends its own. Without the header the key is
+    the client IP, the same as the IP limit that runs alongside.
     """
-    return request.headers.get("x-agent-address") or client_ip(request)
+    ip = client_ip(request)
+    wallet = request.headers.get("x-agent-address")
+    return f"{wallet.lower()}|{ip}" if wallet else ip

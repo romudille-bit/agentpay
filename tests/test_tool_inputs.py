@@ -179,7 +179,10 @@ class TestClientIp:
 
     def test_wallet_key_falls_back_to_the_caller(self):
         assert _limiter.wallet_or_ip(_Req({"x-real-ip": "198.51.100.7"})) == "198.51.100.7"
-        assert _limiter.wallet_or_ip(_Req({"x-agent-address": "GABC"})) == "GABC"
+        # The declared wallet is only a key together with the caller's address.
+        assert _limiter.wallet_or_ip(_Req({"x-agent-address": "GABC"})) == "gabc|100.64.0.3"
+        assert (_limiter.wallet_or_ip(_Req({"x-agent-address": "GABC", "x-real-ip": "198.51.100.7"}))
+                == "gabc|198.51.100.7")
 
 
 def _usage():

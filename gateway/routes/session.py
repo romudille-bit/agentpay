@@ -536,9 +536,14 @@ async def create_session(
         )
         logger.info("[SESSION] verifying Base PAYMENT-SIGNATURE")
         declared_payer = base_pay.payer_from_signature(payment_signature)
-        dup = await sessions.refuse_duplicate_create(declared_payer)
-        if dup is not None:
-            return JSONResponse(status_code=402, content=dup)
+        # The duplicate check marks a create in flight for this wallet, so it
+        # only runs for a payer the signature proves.
+        proof = (await base_pay.payer_proof(payment_signature, base_req, settings.BASE_RPC_URL)
+                 if sessions.enabled() and declared_payer else "unknown")
+        if proof != "unproven":
+            dup = await sessions.refuse_duplicate_create(declared_payer)
+            if dup is not None:
+                return JSONResponse(status_code=402, content=dup)
         try:
             result = await base_pay.settle_base_payment(
                 payment_signature, base_req, rpc_url=settings.BASE_RPC_URL,
@@ -546,11 +551,13 @@ async def create_session(
                 bazaar_extension=_SESSION_BAZAAR_EXTENSION,
             )
         except BaseException:
-            sessions.abandon_create(declared_payer)
+            if proof != "unproven":
+                sessions.abandon_create(declared_payer)
             raise
 
         if not result["success"]:
-            sessions.abandon_create(declared_payer)
+            if proof != "unproven":
+                sessions.abandon_create(declared_payer)
             status = "REPLAY_ATTACK" if result["reason"] == "replay_attack" else "FAILED"
             logger.info(f"[SESSION] base status={status} reason={result['reason']}")
             return JSONResponse(
