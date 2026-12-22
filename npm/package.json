@@ -1,6 +1,6 @@
 {
   "name": "@romudille/agentpay-mcp",
-  "version": "2.9.6",
+  "version": "2.9.7",
   "mcpName": "io.github.romudille-bit/agentpay",
   "description": "AgentPay — trust routing and spend caps for AI agents that pay x402 APIs: verified_route vets a provider before payment, and every paid call is capped and returns a receipt. 16 tools free to start, no keys. Paid tools settle in USDC on Base or sBTC on Stacks under an AGENTPAY_MAX_SPEND cap.",
   "type": "module",

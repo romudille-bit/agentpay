@@ -10,6 +10,12 @@ MCP server 2.9.5: dependencies updated to clear every open `npm audit`
 advisory (`@modelcontextprotocol/sdk` 1.32.2, `express` 5.2 and their
 transitive packages). The package now requires Node 20 or newer.
 
+MCP server 2.9.7: a priced tool called without a way to pay now answers in
+plain words: the price, that nothing was charged, and the one route that fits
+the client (the hosted connector cannot pay; a local install lists the three
+steps to turn paid mode on). The sentence is its own text block after the x402
+payment request, which is unchanged.
+
 MCP server 2.9.6: the Base signer only authorizes USDC on Base (or Base
 Sepolia). A 402 that names another token or another chain is refused before
 anything is signed. The spend cap counts micro-USDC, so it gave no protection

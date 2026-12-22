@@ -162,7 +162,13 @@ test('http mode: initialize, list, free call, x402-over-MCP paid flow, server ne
     assert.equal(pr.structuredContent.x402Version, 2);
     assert.equal(pr.structuredContent.accepts[0].network, 'eip155:8453');
     assert.deepEqual(JSON.parse(pr.content[0].text), pr.structuredContent);
-    assert.match(pr.structuredContent.error, /wallet-carrying MCP client/);
+    // The reader's sentence: price first, then why this connector cannot pay
+    // and where to go. It is also its own block after the JSON.
+    assert.match(pr.structuredContent.error, /^'pre_trade_check' is a paid tool: \$[0-9.]+ in USDC per call\. Nothing was charged\./);
+    assert.match(pr.structuredContent.error, /holds no wallet/);
+    assert.match(pr.structuredContent.error, /agentpay\.tools\/connect/);
+    assert.equal(pr.content.length, 2);
+    assert.equal(pr.content[1].text, pr.structuredContent.error);
 
     // An unpaid verified_route answers PaymentRequired; the preview never charges,
     // even when a payment is attached.
@@ -200,7 +206,7 @@ test('http mode: initialize, list, free call, x402-over-MCP paid flow, server ne
     assert.equal(bad.msg.result.structuredContent.x402Version, 2);
     // The gateway's rejection body has no accepts; the server re-fetched the
     // challenge so the client can retry, and put the reason first.
-    assert.match(bad.msg.result.structuredContent.error, /^payment rejected \(invalid_signature\) — 'pre_trade_check' costs \$0\.01/);
+    assert.match(bad.msg.result.structuredContent.error, /^'pre_trade_check': payment rejected \(invalid_signature\)\. Nothing was charged\. Sign a new payment/);
     assert.equal(bad.msg.result.structuredContent.accepts[0].network, 'eip155:8453');
 
     assert.equal((await fetch(`${srv.base}/mcp`)).status, 405);
