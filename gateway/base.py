@@ -655,6 +655,115 @@ def payer_from_signature(header: str) -> str:
     return str(auth.get("from") or "") if isinstance(auth, dict) else ""
 
 
+# ── Is the declared payer the one who signed? ────────────────────────────────
+# A session hold is taken before settlement, against the payer the payment
+# names. Anyone can name any address, so the hold is only taken once the
+# signature proves it: an EOA signature that recovers to `from`, or a contract
+# wallet that accepts it (EIP-1271).
+
+_EIP1271_MAGIC = "1626ba7e"
+
+
+def _authorization_digest(auth: dict, requirements: dict) -> bytes | None:
+    """EIP-712 digest of an EIP-3009 TransferWithAuthorization, on the domain
+    of the token this gateway asked for."""
+    try:
+        from eth_utils import keccak, to_canonical_address
+
+        def word(n) -> bytes:
+            return int(n).to_bytes(32, "big")
+
+        def addr(a: str) -> bytes:
+            return b"\x00" * 12 + to_canonical_address(a)
+
+        extra = requirements.get("extra") or {}
+        chain_id = int(str(requirements.get("network", "")).split(":")[1])
+        domain = keccak(
+            keccak(text="EIP712Domain(string name,string version,uint256 chainId,"
+                        "address verifyingContract)")
+            + keccak(text=str(extra.get("name", "")))
+            + keccak(text=str(extra.get("version", "")))
+            + word(chain_id) + addr(requirements.get("asset", "")))
+        nonce = bytes.fromhex(str(auth["nonce"]).removeprefix("0x")).rjust(32, b"\x00")
+        struct = keccak(
+            keccak(text="TransferWithAuthorization(address from,address to,uint256 value,"
+                        "uint256 validAfter,uint256 validBefore,bytes32 nonce)")
+            + addr(auth["from"]) + addr(auth["to"]) + word(auth["value"])
+            + word(auth["validAfter"]) + word(auth["validBefore"]) + nonce)
+        return keccak(b"\x19\x01" + domain + struct)
+    except Exception:
+        return None
+
+
+async def _contract_accepts(rpc_url: str, wallet: str, digest: bytes, sig: bytes) -> bool | None:
+    """EIP-1271: does the contract at `wallet` accept this signature?
+    False when `wallet` has no code; None when the chain cannot be read."""
+    padded = sig + b"\x00" * (-len(sig) % 32)
+    data = ("0x" + _EIP1271_MAGIC + digest.hex() + (64).to_bytes(32, "big").hex()
+            + len(sig).to_bytes(32, "big").hex() + padded.hex())
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            code = await _rpc_result(client, rpc_url, "eth_getCode", [wallet, "latest"])
+            if not str(code).removeprefix("0x"):
+                return False
+            resp = await client.post(rpc_url, json={
+                "jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                "params": [{"to": wallet, "data": data}, "latest"]})
+        body = resp.json() if resp.status_code == 200 else None
+    except Exception:
+        return None
+    if not isinstance(body, dict):
+        return None
+    if body.get("error"):            # the wallet reverted: not accepted
+        return False
+    return str(body.get("result") or "").removeprefix("0x").startswith(_EIP1271_MAGIC)
+
+
+async def payer_proof(header: str, requirements: dict, rpc_url: str) -> str:
+    """Whether the payer a PAYMENT-SIGNATURE names is the one who signed it.
+
+      "proven"    — the signature is the named payer's
+      "unproven"  — it is not, or the payment carries no signature at all
+                    (a tx_hash proof); nothing may be held against that payer
+      "unknown"   — it could not be checked (library or chain unavailable)
+    """
+    payload, err = _decode_payment_signature(header)
+    if err or not isinstance(payload, dict):
+        return "unproven"
+    if "tx_hash" in payload:
+        return "unproven"
+    inner = payload.get("payload")
+    auth = inner.get("authorization") if isinstance(inner, dict) else None
+    if not isinstance(auth, dict) or not auth.get("from"):
+        return "unproven"
+    digest = _authorization_digest(auth, requirements)
+    if digest is None:
+        return "unknown"
+    try:
+        sig = bytes.fromhex(str(inner.get("signature") or "").removeprefix("0x"))
+    except ValueError:
+        return "unproven"
+    if not sig:
+        return "unproven"
+    if len(sig) == 65:
+        try:
+            from eth_keys import keys
+        except ImportError:
+            return "unknown"
+        try:
+            v = sig[64] - 27 if sig[64] >= 27 else sig[64]
+            signer = keys.Signature(sig[:64] + bytes([v])).recover_public_key_from_msg_hash(
+                digest).to_checksum_address()
+            if signer.lower() == str(auth["from"]).lower():
+                return "proven"
+        except Exception:
+            pass
+    accepted = await _contract_accepts(rpc_url, str(auth["from"]), digest, sig)
+    if accepted is None:
+        return "unknown"
+    return "proven" if accepted else "unproven"
+
+
 # The on-chain search after an uncertain settle looks back this far. A signed
 # authorization is valid for 300s; the rest is margin for a slow facilitator.
 _RECOVER_LOOKBACK_SECS = 600

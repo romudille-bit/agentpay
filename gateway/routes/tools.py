@@ -1410,12 +1410,17 @@ async def _settle_base_path(
         description=tool.description,
     )
     logger.info(f"[PAYMENT] tool={tool_name} network=base verifying PAYMENT-SIGNATURE header")
-    # Reserve against the declared payer before money moves; a mismatched
-    # signature fails settlement and releases the hold.
+    # Reserve before money moves, but only against a payer the signature
+    # proves. Anyone can name any address in a payment, so a hold taken on the
+    # name alone would let a stranger tie up another wallet's cap.
     declared_payer = base_pay.payer_from_signature(payment_signature)
+    proof = (await base_pay.payer_proof(payment_signature, base_req, settings.BASE_RPC_URL)
+             if sessions.enabled() and declared_payer else "unknown")
     hold = None
     creating = ""
-    if sessions.is_session_tool(tool):
+    if proof == "unproven":
+        pass
+    elif sessions.is_session_tool(tool):
         dup = await sessions.refuse_duplicate_create(declared_payer)
         if dup is not None:
             return JSONResponse(status_code=402, content=dup)
@@ -1451,6 +1456,15 @@ async def _settle_base_path(
             content={"error": "Base payment settlement failed", "reason": result["reason"]},
         )
     logger.info(f"[PAYMENT] tool={tool_name} network=base agent={result['payer'][:8]}... status=OK tx={result['tx_hash'][:16]}")
+    if proof == "unproven" and not sessions.is_session_tool(tool):
+        # No hold was taken; the settle has now verified the payer, so book
+        # the spend. Money has moved, so an over-cap result cannot refuse it.
+        hold = await sessions.reserve(result["payer"], str(tool.price_usdc or "0"),
+                                     base_pay._network_label(settings.BASE_NETWORK))
+        if hold is not None and hold.refused:
+            logger.warning(f"[SESSION] tool={tool_name} settled past the cap of "
+                           f"{result['payer'][:8]}... (payer proven only at settle)")
+            hold = None
     return {
         "authorized": True,
         "tx_hash":    result["tx_hash"],
