@@ -535,9 +535,10 @@ _TOOL_BAZAAR: dict[str, dict] = {
             # what the tool is ("Trust Oracle") rather than relying on tags.
             "serviceName": "AgentPay x402 Trust Oracle",
             "description": (
-                "Buyer-side trust oracle for the x402 marketplace: 'I need X, "
-                "budget $Y — which tool is real?' Sweeps the WHOLE catalog across "
-                "many queries, collapses sybil/factory clusters (one wallet "
+                "API recommendation for the x402 marketplace: which x402 API "
+                "should I call for this task, under budget $Y, and which one is "
+                "real? A buyer-side trust oracle that sweeps the WHOLE catalog "
+                "across many queries, collapses sybil/factory clusters (one wallet "
                 "stamping many fake-distinct listings), ranks the genuinely-used "
                 "survivors by unique-payer usage, and returns one vetted pick with "
                 "a ready-to-pay challenge. The credit-bureau check an agent can't "
@@ -546,13 +547,14 @@ _TOOL_BAZAAR: dict[str, dict] = {
             # ≤5 tags, ≤32 chars each — own the routing/trust category, not
             # data. Plain words match real queries (Bazaar is exact-tag match);
             # compounds keep the category label.
-            "tags": ["routing", "discovery", "trust",
-                     "trust-oracle", "sybil-detection"],
+            "tags": ["api-recommendation", "routing", "discovery",
+                     "trust", "trust-oracle"],
         },
         "extension": {
             "description": (
-                "Vet before you pay a stranger: sweep the x402 catalog, collapse "
-                "sybil/factory listings, rank real providers by usage, and return "
+                "Which x402 API should I call? Vet before you pay a stranger: "
+                "sweep the x402 catalog, collapse sybil/factory listings, rank "
+                "real providers by usage, and return "
                 "ONE recommendation under budget with a ready-to-pay x402 challenge "
                 "+ a catalog dossier (scanned / real_providers / sybil_collapsed / "
                 "biggest_factory)."

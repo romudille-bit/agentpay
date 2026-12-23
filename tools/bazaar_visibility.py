@@ -47,7 +47,8 @@ HEAD_TERMS = ["trust", "route", "routing", "discovery", "vetting",
 LONG_TAIL = ["slippage", "pre-trade check", "trade safety", "budget cap",
              "spend control", "session", "token security"]
 GENERIC = ["crypto price", "market data", "api", "data",
-           "which api should i pay"]
+           "which api should i pay", "api recommendation",
+           "which x402 api should i call"]
 BRAND = ["agentpay"]
 QUERIES = HEAD_TERMS + LONG_TAIL + GENERIC + BRAND
 
